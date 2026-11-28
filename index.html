@@ -276,6 +276,7 @@ const SHARPEN = { off: 0, std: 0.3, strong: 0.6 };      // how much crispness is
 const FRAMES = { mat: 'Gallery mat', bar: 'Info bar', thin: 'Thin border', film: 'Film edge' };
 const BACKS = { white: 'White', black: 'Black', blur: 'Blurred photo', fill: 'Same as “Fill color”' };      // what a frame's border is made of
 const BLUR_MAX = 70;                    // a blurred border at 100%: this many pixels of blur on a 1080-wide post
+const SLIM = 0.72;                      // a slim frame: its margins and writing at this share of the standard size
 const FRAME_FIELDS = [['camera', 'Camera'], ['lens', 'Lens'], ['settings', 'Settings'], ['film', 'Film simulation'], ['date', 'Date']];
 const SANS = '"Segoe UI Variable Display","Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
 const MONO = '"Cascadia Mono","Cascadia Code",Consolas,Menlo,monospace';
@@ -613,7 +614,7 @@ function shotInfo(rec) {
 // ---------- frames ----------
 // A frame puts a photo that fills one post into a window, with its details written in the margin.
 // Sizes below are for a 1080-wide post and scale with it (u).
-const newFrame = () => ({ style: '', fit: 'whole', back: 'fill', blur: 40, camera: true, lens: true, settings: true, film: true, date: false, note: '' });
+const newFrame = () => ({ style: '', fit: 'whole', back: 'fill', blur: 40, size: 'slim', camera: true, lens: true, settings: true, film: true, date: false, note: '' });
 const framed = it => !!(it.frame && Object.hasOwn(FRAMES, it.frame.style) && it.w === 1 && it.h === 1);
 const hexRGB = hex => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const mixHex = (a, b, t) => { const q = hexRGB(b); return '#' + hexRGB(a).map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
@@ -670,7 +671,7 @@ function backTone(b, F, top, bottom) {
 }
 function frameLayout(it, F, im) {
   if (!framed(it)) return null;
-  const f = it.frame, s = shotInfo(im), u = F.W / 1080, join = (parts, sep) => parts.filter(Boolean).join(sep);
+  const f = it.frame, s = shotInfo(im), base = F.W / 1080, u = base * (f.size === 'std' ? 1 : SLIM), join = (parts, sep) => parts.filter(Boolean).join(sep);
   const t = { brand: f.camera ? s.brand : '', model: f.camera ? s.model : '', camera: f.camera ? s.camera : '', lens: f.lens ? s.lens : '',
     settings: f.settings ? s.settings : [], film: f.film ? s.film : '', date: f.date ? s.date : '', note: (f.note || '').trim() };
   const back = f.style === 'film' ? 'film' : Object.hasOwn(BACKS, f.back) ? f.back : 'fill';
@@ -699,9 +700,9 @@ function frameLayout(it, F, im) {
   if (f.style === 'bar' && w < bw - 1) { top = 44 * u; fitIn(); }      // an upright photo doesn't reach the sides, so it shouldn't touch the top either
   w = Math.max(8, Math.round(w)); h = Math.max(8, Math.round(h));      // an extreme panorama still gets a window worth the name
   L.win = { x: Math.round((F.W - w) / 2), y: Math.round(top + above + (bh - h) / 2), w, h };
-  L.safe = F.bleed + 12 * u;            // writing stays this far from the sides, inside the part the profile grid shows
+  L.safe = F.bleed + 12 * base;         // writing stays this far from the sides, inside the part the profile grid shows
   if (back === 'blur') {                // the border is the photo again, blurred; the writing takes its tone from what lies under it
-    L.sigma = BLUR_MAX * (Number.isFinite(+f.blur) ? clamp(+f.blur, 0, 100) : 40) / 100 * u;
+    L.sigma = BLUR_MAX * (Number.isFinite(+f.blur) ? clamp(+f.blur, 0, 100) : 40) / 100 * base;
     L.back = screenBack(im, F, L.sigma);
     L.paper = backTone(L.back, F, L.win.y + L.win.h, L.win.y + L.win.h + Math.max(below, 60 * u));
   }
@@ -1103,6 +1104,7 @@ function renderEditor(pane) {
     if (fr) {
       const has = { camera: info.camera, lens: info.lens, settings: info.settings.length, film: info.film, date: info.date };
       const setFit = fit => { if (fr.fit === fit) return; fr.fit = fit; it.z = 1; it.cx = it.cy = 0.5; clampItem(it); changed(); };
+      const setSize = size => { if ((fr.size === 'std' ? 'std' : 'slim') === size) return; fr.size = size; clampItem(it); changed(); };
       const own = el('input', { type: 'text', maxLength: 60, value: fr.note || '', placeholder: 'Your own line, such as a place', 'aria-label': 'Your own line' });
       own.addEventListener('input', () => { fr.note = own.value; clampItem(it); live(); });
       // what the border is made of (the film edge has its own dark border)
@@ -1118,6 +1120,9 @@ function renderEditor(pane) {
         el('div', { class: 'seg', style: { marginTop: '8px' } }, el('span', { text: 'Photo' }), el('div', null,
           el('button', { text: 'Whole photo', 'aria-pressed': String(fr.fit !== 'fill'), onclick: () => setFit('whole') }),
           el('button', { text: 'Fill the frame', 'aria-pressed': String(fr.fit === 'fill'), onclick: () => setFit('fill') }))),
+        el('div', { class: 'seg' }, el('span', { text: 'Size' }), el('div', null,
+          el('button', { text: 'Slim', 'aria-pressed': String(fr.size !== 'std'), onclick: () => setSize('slim') }),
+          el('button', { text: 'Standard', 'aria-pressed': String(fr.size === 'std'), onclick: () => setSize('std') }))),
         fr.style === 'film' ? null : el('div', { class: 'seg' }, el('span', { text: 'Border' }), backSel),
         fr.style !== 'film' && back === 'blur' ? el('div', { class: 'seg' }, el('span', { text: 'Blur' }), blurSlider, blurLabel) : null,
         fr.style !== 'film' && back === 'blur' ? el('p', { class: 'muted small', style: { margin: '0 0 6px' }, text: 'The border is this photo again, enlarged and blurred. The writing turns light or dark to suit it.' }) : null,
@@ -1749,7 +1754,8 @@ function serialize() {
 function cleanFrame(f) {
   if (!f || typeof f !== 'object') return null;
   return { style: Object.hasOwn(FRAMES, f.style) ? f.style : '', fit: f.fit === 'fill' ? 'fill' : 'whole',
-    back: Object.hasOwn(BACKS, f.back) ? f.back : 'fill', blur: Number.isFinite(+f.blur) ? clamp(Math.round(+f.blur), 0, 100) : 40, camera: f.camera !== false, lens: f.lens !== false, settings: f.settings !== false,
+    back: Object.hasOwn(BACKS, f.back) ? f.back : 'fill', blur: Number.isFinite(+f.blur) ? clamp(Math.round(+f.blur), 0, 100) : 40,
+    size: f.size === 'std' ? 'std' : 'slim', camera: f.camera !== false, lens: f.lens !== false, settings: f.settings !== false,
     film: f.film !== false, date: f.date === true, note: String(f.note || '').slice(0, 60) };
 }
 function applyState(p) {
