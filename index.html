@@ -276,7 +276,7 @@ const SHARPEN = { off: 0, std: 0.3, strong: 0.6 };      // how much crispness is
 const FRAMES = { mat: 'Gallery mat', bar: 'Info bar', thin: 'Thin border', film: 'Film edge' };
 const BACKS = { white: 'White', black: 'Black', blur: 'Blurred photo', fill: 'Same as “Fill color”' };      // what a frame's border is made of
 const BLUR_MAX = 70;                    // a blurred border at 100%: this many pixels of blur on a 1080-wide post
-const SLIM = 0.72;                      // a slim frame: its margins and writing at this share of the standard size
+const SLIM = 0.72, SLIM_TEXT = 0.58;    // a slim frame: its plain margins, and its writing with the strip it sits on, at these shares of the standard size
 const FRAME_FIELDS = [['camera', 'Camera'], ['lens', 'Lens'], ['settings', 'Settings'], ['film', 'Film simulation'], ['date', 'Date']];
 const SANS = '"Segoe UI Variable Display","Segoe UI","Helvetica Neue",Helvetica,Arial,sans-serif';
 const MONO = '"Cascadia Mono","Cascadia Code",Consolas,Menlo,monospace';
@@ -671,7 +671,7 @@ function backTone(b, F, top, bottom) {
 }
 function frameLayout(it, F, im) {
   if (!framed(it)) return null;
-  const f = it.frame, s = shotInfo(im), base = F.W / 1080, u = base * (f.size === 'std' ? 1 : SLIM), join = (parts, sep) => parts.filter(Boolean).join(sep);
+  const f = it.frame, s = shotInfo(im), base = F.W / 1080, slim = f.size !== 'std', m = base * (slim ? SLIM : 1), u = base * (slim ? SLIM_TEXT : 1), join = (parts, sep) => parts.filter(Boolean).join(sep);
   const t = { brand: f.camera ? s.brand : '', model: f.camera ? s.model : '', camera: f.camera ? s.camera : '', lens: f.lens ? s.lens : '',
     settings: f.settings ? s.settings : [], film: f.film ? s.film : '', date: f.date ? s.date : '', note: (f.note || '').trim() };
   const back = f.style === 'film' ? 'film' : Object.hasOwn(BACKS, f.back) ? f.back : 'fill';
@@ -680,24 +680,24 @@ function frameLayout(it, F, im) {
   if (f.style === 'mat') {
     L.rows = [t.camera.toUpperCase(), join([t.lens, ...t.settings], '     '), join([t.film, t.date, t.note], '   ·   ')];
     L.rowH = [38 * u, 34 * u, 32 * u];
-    side = top = bottom = 64 * u;
+    side = top = bottom = 64 * m;
     below = L.rows.reduce((sum, row, n) => sum + (row ? L.rowH[n] : 0), 0); if (below) below += 34 * u;
   } else if (f.style === 'thin') {
     L.rows = [join([t.camera, t.lens, ...t.settings, t.film, t.date, t.note], '  ·  ')];
-    side = top = bottom = 36 * u; below = L.rows[0] ? 50 * u : 0;
+    side = top = bottom = 36 * m; below = L.rows[0] ? 50 * u : 0;
   } else if (f.style === 'bar') {
     L.left = [t.model, join([t.date, t.note], '  ·  ')]; L.right = [t.settings.join('   '), join([t.lens, t.film], '  ·  ')]; L.brand = t.brand;
-    below = L.barH = L.left.some(Boolean) || L.right.some(Boolean) ? 128 * u : 0;
+    below = L.barH = L.left.some(Boolean) || L.right.some(Boolean) ? (slim ? 104 : 128) * u : 0;
   } else {                              // film edge: always dark, with the amber print of a film border
     L.paper = '#0f0f0e'; L.ink = L.dim = '#f0a63a';
     L.top = [t.camera.toUpperCase(), t.lens.toUpperCase()]; L.bottom = [t.settings.join('  ').toUpperCase(), join([t.film, t.date, t.note], '  ·  ').toUpperCase()];
-    side = 46 * u; top = bottom = 40 * u; above = L.top.some(Boolean) ? 40 * u : 0; below = L.bottom.some(Boolean) ? 40 * u : 0;
+    side = 46 * m; top = bottom = 40 * m; above = L.top.some(Boolean) ? 40 * u : 0; below = L.bottom.some(Boolean) ? 40 * u : 0;
   }
   const bw = F.W - 2 * side, a = im.w / im.h;
   let bh, w, h;
   const fitIn = () => { bh = F.H - top - bottom - above - below; w = bw; h = bh; if (f.fit !== 'fill') { if (bw / bh > a) w = bh * a; else h = bw / a; } };
   fitIn();
-  if (f.style === 'bar' && w < bw - 1) { top = 44 * u; fitIn(); }      // an upright photo doesn't reach the sides, so it shouldn't touch the top either
+  if (f.style === 'bar' && w < bw - 1) { top = 44 * m; fitIn(); }      // an upright photo doesn't reach the sides, so it shouldn't touch the top either
   w = Math.max(8, Math.round(w)); h = Math.max(8, Math.round(h));      // an extreme panorama still gets a window worth the name
   L.win = { x: Math.round((F.W - w) / 2), y: Math.round(top + above + (bh - h) / 2), w, h };
   L.safe = F.bleed + 12 * base;         // writing stays this far from the sides, inside the part the profile grid shows
