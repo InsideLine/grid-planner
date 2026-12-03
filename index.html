@@ -78,6 +78,11 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .thumb .usedTag{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;padding:1px 6px;border-radius:9px}
 .thumb .x{position:absolute;right:4px;top:4px;width:20px;height:20px;padding:0;border-radius:50%;border:none;background:rgba(0,0,0,.62);color:#fff;line-height:18px;font-size:14px;opacity:0}
 .thumb:hover .x,.thumb .x:focus-visible{opacity:1}
+.thumb .pickNo{position:absolute;left:4px;top:4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font:600 11px/20px system-ui,sans-serif;text-align:center}
+.thumb.chosen{box-shadow:0 0 0 3px var(--accent)}
+.pickBar{position:sticky;bottom:0;background:var(--panel);border:1px solid var(--accent);border-radius:10px;padding:10px;display:grid;gap:7px;font-size:13px;box-shadow:var(--shadow)}
+.pickBar[hidden]{display:none}
+.pickBar .who{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .empty{border:1.5px dashed var(--line);border-radius:10px;padding:16px 12px;text-align:center;color:var(--muted);font-size:13px}
 
 /* grid */
@@ -90,6 +95,7 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .slice{position:relative;overflow:hidden;background:var(--post-bg)}
 .slice img,.cropper img{position:absolute;left:0;top:0;max-width:none;pointer-events:none;user-select:none}
 .badge{position:absolute;left:5px;top:5px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:rgba(0,0,0,.64);color:#fff;font:600 11px/20px system-ui,sans-serif;text-align:center;pointer-events:none}
+.badge.multi{left:auto;right:5px}
 .cell.posted .slice{opacity:.4}
 .cell.posted .badge{background:var(--accent);color:var(--accent-ink)}
 .selbox{position:absolute;border:2px solid var(--accent);border-radius:2px;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.7)}
@@ -173,6 +179,11 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 .checks label{display:flex;gap:6px;align-items:center;font-size:13px}
 .checks label.off{color:var(--muted)}
 .checks input{width:15px;height:15px;accent-color:var(--accent)}
+.strip{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.strip button{position:relative;padding:0;border:2px solid var(--line);border-radius:6px;overflow:hidden;line-height:0;cursor:grab}
+.strip button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
+.strip .no{position:absolute;left:2px;top:2px;min-width:16px;padding:0 4px;border-radius:8px;background:rgba(0,0,0,.64);color:#fff;font:600 10px/16px system-ui,sans-serif;text-align:center;pointer-events:none}
+.group.drop{outline:2px dashed var(--accent);outline-offset:5px;border-radius:4px}
 
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#222;color:#fff;padding:9px 14px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:min(92vw,520px);text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -225,6 +236,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
     <div id="libList" class="libList"></div>
     <div id="libEmpty" class="empty">Add photos, or drop them anywhere on this page — a zip from Google Photos works too.<br>Then drag them onto the grid.</div>
     <button id="btnPlaceAll" class="wide">Place unused photos</button>
+    <div id="pickBar" class="pickBar" hidden></div>
   </aside>
 
   <section id="stage">
@@ -262,6 +274,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 
 // ---------- constants ----------
 const COLS = 3, GAP = 3, GRID_ASPECT = 3 / 4, ZMIN = 0.1, ZMAX = 6, MAXH = 5;
+const MAXPHOTOS = 20;                   // the most photos Instagram takes in one post
 const FORMATS = {
   '4x5': { W: 1080, H: 1350, label: '4:5 portrait · 1080×1350' },
   '3x4': { W: 1080, H: 1440, label: '3:4 tall · 1080×1440' },
@@ -298,6 +311,8 @@ const localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 const offerAuto = () => !inProgram && (!!server || (!isMac && !onWeb));
 const run = { active: false, stop: false, note: '', error: '', delay: 10, noteEl: null };   // a posting run in progress
 const images = new Map();   // id -> {id,name,blob,previewBlob,w,h,url,fullUrl,fullEl}
+const chosen = new Set();               // photos clicked in the list, in the order they were clicked
+let shown = { post: null, n: 0 };       // which photo of a post with several the editor is showing
 let tab = 'edit', views = [], metrics = { dw: 100, dh: 133 }, pick = null, db = null;
 
 // ---------- helpers ----------
@@ -394,6 +409,49 @@ function newItem(imageId, row, col) {
   const it = { id: uid(), imageId, row, col, w: 1, h: 1, z: 1, cx: 0.5, cy: 0.5, caption: '' };
   state.items.push(it); return it;
 }
+// A post can hold several photos to swipe through. The post itself carries the first one, its cover; the others are in
+// it.slides, each with its own crop and frame, and shaped like a one-tile post so the same drawing code serves them all.
+const photosOf = it => it.slides ? [it, ...it.slides] : [it];
+const oneTile = it => it.w === 1 && it.h === 1;
+const timesUsed = id => state.items.reduce((n, it) => n + photosOf(it).filter(p => p.imageId === id).length, 0);
+const shownIndex = post => shown.post === post.id ? clamp(shown.n, 0, photosOf(post).length - 1) : 0;
+function setPhotos(post, list) {
+  const [cover, ...rest] = list.map(({ imageId, z, cx, cy, frame }) => ({ imageId, z, cx, cy, frame }));      // copied before the cover's own values are overwritten
+  Object.assign(post, cover);
+  if (rest.length) post.slides = rest.map(p => ({ id: uid(), w: 1, h: 1, ...p })); else delete post.slides;
+  photosOf(post).forEach(clampItem);
+}
+// The post a photo has to itself: one tile, nothing else in it, not on Instagram yet. Grouping moves such a photo instead of doubling it.
+const ownPost = id => state.items.find(it => it.imageId === id && oneTile(it) && !it.slides && !state.posted[it.id + ':0:0']) || null;
+function addToPost(post, ids) {
+  const have = photosOf(post), here = new Set(have.map(p => p.imageId));
+  const fresh = [...new Set(ids)].filter(id => images.has(id) && !here.has(id)), take = fresh.slice(0, Math.max(0, MAXPHOTOS - have.length)), left = fresh.length - take.length;
+  if (take.length) {
+    const own = take.map(ownPost), look = framed(post) ? post.frame : null;      // a photo that is new to the grid takes the post's frame
+    setPhotos(post, [...have, ...take.map((imageId, n) => own[n] || { imageId, z: 1, cx: 0.5, cy: 0.5, frame: look ? { ...look, note: '' } : undefined })]);
+    post.caption = [post.caption, ...own.map(o => o && o.caption)].filter(Boolean).join('\n\n').slice(0, 2200);
+    for (const o of own) if (o) removeItem(o);
+    clearPosted(post); state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: have.length };
+  }
+  if (left) toast(`Instagram takes up to ${MAXPHOTOS} photos in one post, so ${left} ${left > 1 ? 'were' : 'was'} left out.`);
+  else if (!take.length) toast('That is already in this post.');
+}
+function makePost(ids, cell) {           // cell: where to put it; otherwise where one of the photos already is, or the first free tile
+  ids = ids.filter(id => images.has(id)); if (!ids.length) return;
+  const extra = ids.length - MAXPHOTOS; ids = ids.slice(0, MAXPHOTOS);
+  const there = ids.map(ownPost).find(Boolean), at = cell || (there ? { r: there.row, c: there.col } : firstFree());
+  let post = ownPost(ids[0]);
+  if (post) { post.row = at.r; post.col = at.c; } else post = newItem(ids[0], at.r, at.c);
+  if (ids.length > 1) addToPost(post, ids.slice(1));
+  state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: 0 }; chosen.clear(); changed();
+  toast(`${ids.length} photos are now one post.` + (extra > 0 ? ` Instagram takes up to ${MAXPHOTOS}, so ${extra} ${extra > 1 ? 'were' : 'was'} left out.` : ''));
+}
+function movePhoto(post, from, to) {
+  const list = photosOf(post);
+  if (from === to || !list[from] || !list[to]) return;
+  list.splice(to, 0, ...list.splice(from, 1));
+  setPhotos(post, list); clearPosted(post); shown = { post: post.id, n: to }; changed();
+}
 function clearPosted(it) {
   for (const map of [state.posted, state.links]) for (const k of Object.keys(map)) if (k.startsWith(it.id + ':')) delete map[k];
 }
@@ -418,8 +476,8 @@ function putBack() {
   state.selected = u.it.id; tab = 'edit'; changed();
   return true;
 }
-function swapPhoto(it, imageId) {       // a different photo in the same place: the crop starts over, the words stay
-  it.imageId = imageId; it.z = 1; it.cx = it.cy = 0.5; clearPosted(it);
+function swapPhoto(it, imageId, post = it) {       // a different photo in the same place: the crop starts over, the words stay
+  it.imageId = imageId; it.z = 1; it.cx = it.cy = 0.5; clearPosted(post);
   if (it.caption || (it.frame && it.frame.note)) toast('Photo replaced. Its caption and frame line were kept — change them if they no longer fit.');
 }
 function placeAt(imageId, idx, allowReplace) {
@@ -432,6 +490,8 @@ function placeAt(imageId, idx, allowReplace) {
   return newItem(imageId, r, c);
 }
 function placeMany(ids, startIdx, replaceFirst) {
+  const ex = replaceFirst ? itemAt(Math.floor(startIdx / COLS), startIdx % COLS) : null;
+  if (ex && ex.slides) { addToPost(ex, ids); changed(); return; }      // dropped on a post that holds several photos: they join it
   let last = null;
   ids.forEach((id, n) => { last = placeAt(id, startIdx, replaceFirst && n === 0); });
   if (last) { state.selected = last.id; tab = 'edit'; }
@@ -452,6 +512,7 @@ function applyMove(it, row, col) {
   it.row = row; it.col = col; return true;
 }
 function setSpan(it, w, h) {
+  if (it.slides && w * h > 1) { toast('A post with several photos stays on one tile.'); return false; }
   const prefer = Math.min(it.col, COLS - w);
   const cols = [prefer, ...[0, 1, 2].filter(c => c !== prefer && c + w <= COLS)];
   for (const c of cols) {
@@ -910,10 +971,14 @@ async function importFiles(files) {
 }
 function removeImage(id) {
   const rec = images.get(id); if (!rec) return;
-  for (const it of state.items.filter(x => x.imageId === id)) removeItem(it);
+  for (const it of [...state.items]) {
+    const all = photosOf(it), keep = all.filter(p => p.imageId !== id);
+    if (!keep.length) removeItem(it); else if (keep.length < all.length) setPhotos(it, keep);
+  }
+  chosen.delete(id);
   URL.revokeObjectURL(rec.fullUrl); if (rec.url !== rec.fullUrl) URL.revokeObjectURL(rec.url);
   if (fullPic.id === id) fullPic = { id: null, el: null };
-  if (undo && undo.it.imageId === id) undo = null;
+  if (undo && photosOf(undo.it).some(p => p.imageId === id)) undo = null;
   images.delete(id); dbDelImage(id);
 }
 
@@ -968,10 +1033,11 @@ function renderGrid() {
     if (it) {
       const o = order.get(r * COLS + c);
       cell.classList.add('filled');
-      cell.title = images.get(it.imageId).name;
+      cell.title = images.get(it.imageId).name + (it.slides ? ` and ${it.slides.length} more` : '');
       cell.append(sliceEl(it, c - it.col, r - it.row, dw, 'grid'));
       if (state.posted[o.key]) cell.classList.add('posted');
       if (state.showOrder) cell.append(el('span', { class: 'badge', text: state.posted[o.key] ? '✓' : o.n }));
+      if (it.slides) cell.append(el('span', { class: 'badge multi', text: `1/${photosOf(it).length}` }));
     } else {
       cell.title = 'Click to add a photo here';
       cell.append(el('span', { class: 'plus', text: '+' }));
@@ -989,17 +1055,21 @@ function renderLibrary() {
   const list = $('#libList'); list.replaceChildren();
   let unused = 0;
   for (const rec of images.values()) {
-    const used = state.items.filter(it => it.imageId === rec.id).length;
+    const used = timesUsed(rec.id);
     if (!used) unused++;
-    const card = el('div', { class: 'thumb', draggable: true, title: `${rec.name} · ${rec.w}×${rec.h}\nDrag onto the grid, or double-click to place` },
+    const card = el('div', { class: 'thumb', draggable: true, dataset: { id: rec.id }, title: `${rec.name} · ${rec.w}×${rec.h}\nDrag onto the grid, or double-click to place.\nClick several photos to put them in one post.` },
       el('img', { src: rec.url, alt: '', draggable: false }),
+      el('span', { class: 'pickNo', hidden: true }),
       used ? el('span', { class: 'usedTag', text: used > 1 ? `on grid ×${used}` : 'on grid' }) : null,
       el('button', { class: 'x', title: 'Remove this photo', text: '×', 'aria-label': 'Remove ' + rec.name, onclick: e => {
         e.stopPropagation();
         if (used && !confirm(`"${rec.name}" is on the grid. Remove it from the grid and the photo list?`)) return;
         removeImage(rec.id); changed();
       } }));
-    card.addEventListener('dragstart', e => { e.dataTransfer.setData('application/x-grid-image', rec.id); e.dataTransfer.effectAllowed = 'copy'; });
+    card.addEventListener('dragstart', e => {      // dragging one of several chosen photos brings them all
+      e.dataTransfer.setData('application/x-grid-image', JSON.stringify(chosen.has(rec.id) ? [...chosen] : [rec.id])); e.dataTransfer.effectAllowed = 'copy';
+    });
+    card.addEventListener('click', () => { if (!chosen.delete(rec.id)) chosen.add(rec.id); renderChosen(); });
     card.addEventListener('dblclick', () => placeMany([rec.id], 0, false));
     list.append(card);
   }
@@ -1007,6 +1077,21 @@ function renderLibrary() {
   $('#libEmpty').hidden = images.size > 0;
   $('#btnPlaceAll').hidden = !unused;
   $('#btnPlaceAll').textContent = `Place ${unused} unused photo${unused > 1 ? 's' : ''}`;
+  renderChosen();
+}
+// Marks the photos clicked in the list and offers to group them. The list itself is left standing, so a double-click still lands on its photo.
+function renderChosen() {
+  const ids = [...chosen], post = selItem(), bar = $('#pickBar'), n = ids.length;
+  for (const card of $('#libList').children) {
+    const at = ids.indexOf(card.dataset.id), no = card.querySelector('.pickNo');
+    card.classList.toggle('chosen', at >= 0); no.hidden = at < 0; no.textContent = at + 1;
+  }
+  bar.hidden = !n;
+  bar.replaceChildren(...(n ? [
+    el('div', { class: 'who' }, el('strong', { text: `${n} photo${n > 1 ? 's' : ''} chosen` }), el('button', { class: 'linkBtn', text: 'Clear', onclick: () => { chosen.clear(); renderChosen(); } })),
+    n > 1 ? el('button', { class: 'primary wide', text: 'Make one post', onclick: () => makePost(ids) }) : null,
+    post && oneTile(post) ? el('button', { class: 'wide', text: 'Add to selected post', onclick: () => { addToPost(post, ids); chosen.clear(); changed(); } }) : null,
+    n === 1 ? el('p', { class: 'muted small', text: 'Click more photos, in the order people will swipe, to put them in one post.' }) : null].filter(Boolean) : []));
 }
 
 const sliderFromZ = z => Math.round(1000 * Math.log(z / ZMIN) / Math.log(ZMAX / ZMIN));
@@ -1020,6 +1105,7 @@ function helpEl() {
       el('li', { text: 'Add photos, then drag them onto the grid (or click an empty tile).' }),
       el('li', { text: `From Google Photos: select the photos on photos.google.com and press Shift+D. Drag the zip that downloads onto this page, or pick it with “Add photos” — no need to unzip it.${isMac ? ' If Safari unzips it into a folder, drag the folder in instead.' : ''}` }),
       el('li', { text: 'Click a photo and choose how many columns and rows it should cover. Drag inside the editor to reposition, scroll to zoom.' }),
+      el('li', { text: 'To put several photos in one post, click them in the photo list in the order people will swipe, then choose “Make one post”.' }),
       el('li', { text: 'Drag photos around the grid until the layout looks right.' }),
       el('li', { text: 'Open “Posting order” and post the tiles one at a time, starting from #1.' })),
     el('h3', { text: 'Good to know' }),
@@ -1031,14 +1117,16 @@ function helpEl() {
 }
 
 function renderEditor(pane) {
-  const it = selItem();
-  if (!it) { pane.append(helpEl()); return; }
+  const post = selItem();
+  if (!post) { pane.append(helpEl()); return; }
+  const photos = photosOf(post), at = shownIndex(post), many = photos.length > 1, it = photos[at];      // it: the photo on show, which for most posts is the post itself
   const rec = images.get(it.imageId), g = geom(it), F = g.F;
   const bw = g.L ? F.W : g.Aw, bh = g.L ? F.H : g.Ah;            // a framed photo is edited on its whole post
   const fe = Math.min(Math.max(200, pane.clientWidth || 300) / bw, clamp(window.innerHeight - 480, 220, 440) / bh);
   const box = el('div', { class: 'cropper', style: { width: bw * fe + 'px', height: bh * fe + 'px' } });
   attachView(box, it, 0, 0, fe, 'area');
-  if (F.bleed > 0) box.append(
+  const hidden = F.bleed > 0 && at === 0;                         // the grid shows only the cover, so only there is anything hidden by it
+  if (hidden) box.append(
     el('div', { class: 'bleed', style: { left: 0, width: F.bleed * fe + 'px' } }),
     el('div', { class: 'bleed', style: { right: 0, width: F.bleed * fe + 'px' } }));
   for (let i = 1; i < it.w; i++) box.append(el('div', { class: 'vline', style: { left: (F.bleed + i * F.tw) * fe + 'px' } }));
@@ -1082,10 +1170,42 @@ function renderEditor(pane) {
   const seg = (label, max, cur, set) => el('div', { class: 'seg' }, el('span', { text: label }),
     el('div', null, Array.from({ length: max }, (_, n) => el('button', { text: n + 1, 'aria-pressed': String(cur === n + 1), onclick: () => { if (cur !== n + 1 && set(n + 1)) changed(); } }))));
   const count = it.w * it.h;
-  const capCount = el('span', { text: `${(it.caption || '').length}/2200` });
-  const cap = el('textarea', { rows: 3, maxLength: 2200, value: it.caption || '', 'aria-label': 'Caption',
-    placeholder: count > 1 ? 'Optional. Used on every piece of this photo.' : 'Optional.' });
-  cap.addEventListener('input', () => { it.caption = cap.value; capCount.textContent = `${cap.value.length}/2200`; save(); });
+  const capCount = el('span', { text: `${(post.caption || '').length}/2200` });
+  const cap = el('textarea', { rows: 3, maxLength: 2200, value: post.caption || '', 'aria-label': 'Caption',
+    placeholder: count > 1 ? 'Optional. Used on every piece of this photo.' : many ? 'Optional. One caption for the whole post.' : 'Optional.' });
+  cap.addEventListener('input', () => { post.caption = cap.value; capCount.textContent = `${cap.value.length}/2200`; save(); });
+
+  // the photos in this post, in swipe order
+  const photoGroup = el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Photos in this post' }), el('span', { text: many ? `${at + 1} of ${photos.length}` : '1' })));
+  if (count > 1) photoGroup.append(el('p', { class: 'muted small', text: 'More photos can go in a post that fills one tile. Set Columns and Rows to 1 to add some.' }));
+  else {
+    if (many) photoGroup.append(
+      el('div', { class: 'strip' }, photos.map((p, n) => {
+        const b = el('button', { draggable: true, dataset: { n }, 'aria-pressed': String(n === at), 'aria-label': `Photo ${n + 1}${n ? '' : ', the cover'}`, title: `${n ? '' : 'Cover · '}${images.get(p.imageId).name}\nDrag to change the order`,
+          onclick: () => { shown = { post: post.id, n }; renderAll(); } }, sliceEl(p, 0, 0, 46, 'post'), el('span', { class: 'no', text: n ? n + 1 : 'Cover' }));
+        b.addEventListener('dragstart', e => { e.dataTransfer.setData(SLIDE_DRAG, String(n)); e.dataTransfer.effectAllowed = 'all'; });
+        return b;
+      })),
+      el('div', { class: 'btnRow', style: { marginBottom: '6px' } },
+        el('button', { text: '← Earlier', disabled: at === 0, onclick: () => movePhoto(post, at, at - 1) }),
+        el('button', { text: 'Later →', disabled: at === photos.length - 1, onclick: () => movePhoto(post, at, at + 1) }),
+        el('button', { text: 'Take out', title: 'Take this photo out of the post', onclick: () => {
+          setPhotos(post, photos.filter(p => p !== it)); clearPosted(post); shown = { post: post.id, n: at }; changed(); toast('Taken out of the post. It is still in your photo list.');
+        } })));
+    photoGroup.append(el('button', { class: 'wide', text: 'Add photos to this post…', disabled: photos.length >= MAXPHOTOS, onclick: () => { pick = { mode: 'post', itemId: post.id }; $('#filePick').click(); } }));
+    const ours = e => isOurDrag(e) || (many && e.dataTransfer && e.dataTransfer.types.includes(SLIDE_DRAG));
+    photoGroup.addEventListener('dragover', e => { if (ours(e)) { e.preventDefault(); photoGroup.classList.add('drop'); } });
+    photoGroup.addEventListener('dragleave', e => { if (!photoGroup.contains(e.relatedTarget)) photoGroup.classList.remove('drop'); });
+    photoGroup.addEventListener('drop', async e => {
+      if (!ours(e)) return;
+      e.preventDefault(); e.stopPropagation(); photoGroup.classList.remove('drop');
+      const from = e.dataTransfer.getData(SLIDE_DRAG), over = e.target.closest('[data-n]');
+      if (from) { movePhoto(post, +from, over ? +over.dataset.n : photos.length - 1); return; }
+      const ids = e.dataTransfer.files.length ? (await importFiles(await droppedFiles(e.dataTransfer))).map(r => r.id) : draggedIds(e);
+      if (ids.length) { addToPost(post, ids); chosen.clear(); }
+      changed();
+    });
+  }
 
   // frame with the photo's details in the margin (photos that fill one post only)
   const info = shotInfo(rec), fr = framed(it) ? it.frame : null;
@@ -1134,9 +1254,13 @@ function renderEditor(pane) {
         own,
         Object.values(has).some(Boolean) ? null : el('p', { class: 'muted small', style: { marginTop: '6px' }, text: 'This photo carries no camera details, so only your own line will show.' }),
         fr.style === 'film' || back !== 'fill' ? null : el('p', { class: 'muted small', style: { marginTop: '6px' }, text: 'The border takes the “Fill color” at the top of the page.' }),
+        many ? el('button', { class: 'wide', style: { marginTop: '8px' }, text: 'Use this frame on this whole post', onclick: () => {
+          for (const o of photos) if (o !== it) { o.frame = { ...fr, note: (o.frame && o.frame.note) || '' }; clampItem(o); }
+          changed(); toast(`Frame copied to the other ${photos.length > 2 ? `${photos.length - 1} photos` : 'photo'} in this post.`);
+        } }) : null,
         el('button', { class: 'wide', style: { marginTop: '8px' }, text: 'Use this frame on every one-post photo', onclick: () => {
           let n = 0;
-          for (const o of state.items) if (o !== it && o.w === 1 && o.h === 1) { o.frame = { ...fr, note: (o.frame && o.frame.note) || '' }; clampItem(o); n++; }
+          for (const o of state.items.filter(oneTile).flatMap(photosOf)) if (o !== it) { o.frame = { ...fr, note: (o.frame && o.frame.note) || '' }; clampItem(o); n++; }
           changed(); toast(n ? `Frame copied to ${n} other photo${n > 1 ? 's' : ''}.` : 'There are no other one-post photos on the grid.');
         } })].filter(Boolean));
     }
@@ -1145,21 +1269,22 @@ function renderEditor(pane) {
 
   pane.append(...[
     box,
-    el('p', { class: 'sub', text: 'Drag to reposition · scroll to zoom' + (F.bleed > 0 ? ' · hatched edges are hidden in the grid' : '') }),
+    el('p', { class: 'sub', text: 'Drag to reposition · scroll to zoom' + (hidden ? ' · hatched edges are hidden in the grid' : '') }),
     el('div', { class: 'group' }, el('label', null, el('span', { text: 'Zoom' }), zoomLabel), slider,
       el('div', { class: 'btnRow' },
         el('button', { text: 'Fill tiles', onclick: () => fit('fill') }),
         el('button', { text: 'Show whole photo', onclick: () => fit('whole') }),
         el('button', { text: 'Center', onclick: () => fit('center') })),
       quality),
-    el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Spread across' }), el('span', { text: count === 1 ? '1 post' : `${it.w} × ${it.h} = ${count} posts` })),
+    photoGroup,
+    many ? null : el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Spread across' }), el('span', { text: count === 1 ? '1 post' : `${it.w} × ${it.h} = ${count} posts` })),
       seg('Columns', COLS, it.w, w => setSpan(it, w, it.h)),
       seg('Rows', MAXH, it.h, h => setSpan(it, it.w, h))),
     frameGroup,
     el('div', { class: 'group' }, el('label', null, el('span', { text: 'Caption' }), capCount), cap),
     el('div', { class: 'group btnRow' },
-      el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: it.id }; $('#filePick').click(); } }),
-      el('button', { class: 'danger', text: 'Remove from grid', onclick: () => takeOff(it) })),
+      el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: post.id, n: at }; $('#filePick').click(); } }),
+      el('button', { class: 'danger', text: many ? 'Remove whole post' : 'Remove from grid', onclick: () => takeOff(post) })),
     el('p', { class: 'fileInfo', text: `${rec.name} · ${rec.w}×${rec.h}px` + (shot ? `\n${shot}` : ''), style: { whiteSpace: 'pre-line' } }),
     rec.exif.flat ? el('p', { class: 'note bad', text: 'This photo was shot in Adobe RGB and carries no colour profile, so its colours look flatter here and on Instagram than they should. For Instagram, set the camera’s colour space to sRGB.' }) : null].filter(Boolean));
   refresh();
@@ -1174,6 +1299,17 @@ async function copyText(text) {
   ta.remove(); return ok;
 }
 
+async function saveTile(t, n, btn) {     // one file, or one per photo for a post that holds several
+  const files = tileFiles(t, n), many = files.length > 1, cache = new Map();
+  const job = async () => { for (const f of files) download(await renderTileBlob(f.tile, cache), f.name); };
+  btn.disabled = true;
+  try {
+    await (many ? withBusy(`Saving ${files.length} photos…`, job) : job());
+    toast(many ? `Saved ${files.length} photos to your downloads, ${files[0].name} to ${files[files.length - 1].name}.${inProgram ? '' : ' If only the first one arrives, allow several downloads when the browser asks.'}` : `Saved ${files[0].name} to your downloads.`);
+  } catch (e) { toast('Could not render that tile.'); }
+  btn.disabled = false;
+}
+
 // Posting by hand: one tile at a time, in order. Works with any Instagram account, personal ones included.
 function handCard(order) {
   const box = el('div', { class: 'handBox' }, el('h3', { text: 'Post by hand' }));
@@ -1184,12 +1320,8 @@ function handCard(order) {
   }
   const t = order[idx], n = idx + 1, parts = t.item.w * t.item.h, rec = images.get(t.item.imageId), cap = t.item.caption || '';
   const shape = { '4x5': '4:5', '3x4': '3:4', '1x1': '1:1' }[state.format];
-  const save = el('button', { class: 'primary', text: 'Save tile', onclick: async () => {
-    save.disabled = true;
-    try { download(await renderTileBlob(t, new Map()), tileName(t, n)); toast(`Saved ${tileName(t, n)} to your downloads.`); }
-    catch (e) { toast('Could not render that tile.'); }
-    save.disabled = false;
-  } });
+  const files = tileFiles(t, n), many = files.length > 1, lastFile = files[files.length - 1].name, saveLabel = many ? `Save ${files.length} photos` : 'Save tile';
+  const save = el('button', { class: 'primary', text: saveLabel, onclick: () => saveTile(t, n, save) });
   const copy = cap ? el('button', { text: 'Copy caption', onclick: async () => {
     toast(await copyText(cap) ? 'Caption copied.' : 'Could not copy. Select the caption text and copy it yourself.');
   } }) : null;
@@ -1199,15 +1331,16 @@ function handCard(order) {
       sliceEl(t.item, t.i, t.j, 84, 'post'),
       el('div', null,
         el('div', { class: 't1', text: `Next: post #${n} of ${order.length}` }),
-        el('div', { class: 't2', text: `Row ${t.r + 1}, column ${t.c + 1}` + (parts > 1 ? ` · piece ${t.j * t.item.w + t.i + 1} of ${parts}` : '') }),
+        el('div', { class: 't2', text: `Row ${t.r + 1}, column ${t.c + 1}` + (parts > 1 ? ` · piece ${t.j * t.item.w + t.i + 1} of ${parts}` : many ? ` · ${files.length} photos` : '') }),
         el('div', { class: 't2', text: rec.name, title: rec.name }))),
     cap ? el('div', { class: 'handCap', text: cap }) : el('p', { class: 'muted small', text: 'No caption on this photo. Add one on the “Edit photo” tab if you want it.' }),
     el('div', { class: 'btnRow' }, save, copy, mark));
   if (order.some((x, i) => i > idx && state.posted[x.key])) box.append(el('div', { class: 'msg warn', text: 'A later post is ticked while this one is not, so your profile may not end up matching this layout.' }));
   box.append(el('details', null, el('summary', { text: 'How to post it' }), el('ol', null,
-    el('li', { text: `Click “Save tile”. The file ${tileName(t, n)} goes to your downloads folder.` }),
-    el('li', { text: `On this ${isMac ? 'Mac' : 'PC'}, open instagram.com, click Create in the left menu and choose that file. On a phone, get the file onto it first (${isMac ? 'AirDrop or iCloud Drive work' : 'OneDrive works'}) and start a new post in the Instagram app.` }),
+    el('li', { text: `Click “${saveLabel}”. ${many ? `The files ${files[0].name} to ${lastFile} go` : `The file ${lastFile} goes`} to your downloads folder.${many && !inProgram ? ' If the browser asks whether to allow several downloads, allow it.' : ''}` }),
+    el('li', { text: `On this ${isMac ? 'Mac' : 'PC'}, open instagram.com, click Create in the left menu and choose ${many ? `the ${files.length} files together, then check their order` : 'that file'}. On a phone, get the file${many ? 's' : ''} onto it first (${isMac ? 'AirDrop or iCloud Drive work' : 'OneDrive works'}) and start a new post in the Instagram app.` }),
     el('li', { text: state.format === '1x1' ? 'Keep the square crop.' : `Before you continue, set the crop to Original so the tile keeps its ${shape} shape. On instagram.com the crop button is in the bottom-left corner of the photo; a square crop would cut the tile.` }),
+    files.length > 10 ? el('li', { text: 'If instagram.com does not take them all, post this one from the phone app, which takes up to 20.' }) : null,
     state.format === '3x4' ? el('li', { text: 'If instagram.com cuts a 3:4 tile shorter even on Original, post this size from the phone app instead.' }) : null,
     cap ? el('li', { text: 'Click “Copy caption” and paste it into the caption box.' }) : null,
     el('li', { text: 'Share the post, then come back and click “Mark as posted”. The next tile moves up.' }),
@@ -1244,17 +1377,14 @@ function renderPosting(pane) {
     const n = idx + 1, parts = t.item.w * t.item.h, rec = images.get(t.item.imageId), link = igLink(state.links[t.key]);
     const cb = el('input', { type: 'checkbox', checked: !!state.posted[t.key], disabled: run.active, title: 'Mark as posted', 'aria-label': `Post ${n} posted` });
     cb.addEventListener('change', () => { if (cb.checked) state.posted[t.key] = true; else { delete state.posted[t.key]; delete state.links[t.key]; } changed(); });
-    const btn = el('button', { text: 'Save', title: 'Download this tile', disabled: run.active, onclick: async () => {
-      btn.disabled = true;
-      try { download(await renderTileBlob(t, new Map()), tileName(t, n)); } catch (e) { toast('Could not render that tile.'); }
-      btn.disabled = false;
-    } });
+    const several = t.item.slides ? `${photosOf(t.item).length} photos · ` : '';
+    const btn = el('button', { text: 'Save', title: several ? 'Download the photos in this post' : 'Download this tile', disabled: run.active, onclick: () => saveTile(t, n, btn) });
     list.append(el('div', { class: 'postRow' + (state.posted[t.key] ? ' done' : '') },
       el('span', { class: 'num', text: n }),
       sliceEl(t.item, t.i, t.j, 38, 'post'),
       el('div', null,
         el('div', { class: 't1', text: `Row ${t.r + 1}, column ${t.c + 1}` }),
-        el('div', { class: 't2', text: (t.item.caption ? 'Caption · ' : '') + (parts > 1 ? `Piece ${t.j * t.item.w + t.i + 1} of ${parts} · ${rec.name}` : rec.name), title: rec.name }),
+        el('div', { class: 't2', text: several + (t.item.caption ? 'Caption · ' : '') + (parts > 1 ? `Piece ${t.j * t.item.w + t.i + 1} of ${parts} · ${rec.name}` : rec.name), title: rec.name }),
         link ? el('a', { href: link, target: '_blank', rel: 'noopener noreferrer', text: 'View on Instagram' }) : null),
       btn, cb));
   });
@@ -1345,6 +1475,8 @@ $('#stage').addEventListener('pointerdown', e => {
 
 // drag photos in from the list or from a folder
 const setDropCell = cell => { if (dropCell === cell) return; if (dropCell) dropCell.classList.remove('drop'); dropCell = cell; if (cell) cell.classList.add('drop'); };
+const SLIDE_DRAG = 'application/x-grid-slide';      // a photo dragged within its post, to change the order
+const draggedIds = e => { try { return JSON.parse(e.dataTransfer.getData('application/x-grid-image')).filter(id => images.has(id)); } catch (err) { return []; } };
 const isOurDrag = e => e.dataTransfer && (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('application/x-grid-image'));
 grid.addEventListener('dragover', e => {
   if (!isOurDrag(e)) return;
@@ -1362,8 +1494,11 @@ grid.addEventListener('drop', async e => {
     const recs = await importFiles(await droppedFiles(e.dataTransfer));
     if (recs.length) placeMany(recs.map(r => r.id), idx, true); else renderAll();
   } else {
-    const id = e.dataTransfer.getData('application/x-grid-image');
-    if (images.has(id)) placeMany([id], idx, true);
+    const ids = draggedIds(e), ex = itemAt(p.r, p.c);
+    if (ids.length === 1) placeMany(ids, idx, true);
+    else if (ids.length && !ex) makePost(ids, p);
+    else if (ids.length && oneTile(ex)) { addToPost(ex, ids); chosen.clear(); changed(); }
+    else if (ids.length) toast('That photo is split across several tiles, so others can’t join it. Drop these on an empty tile.');
   }
 });
 window.addEventListener('dragover', e => { if (isOurDrag(e)) e.preventDefault(); });
@@ -1544,17 +1679,27 @@ async function makeZip(files) {           // stored (uncompressed) zip — JPEGs
   end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
   return new Blob([...parts, ...central, end.buffer], { type: 'application/zip' });
 }
+// The files a tile turns into: one, or for a post with several photos one per photo, numbered in swipe order.
+function tileFiles(t, n) {
+  const all = photosOf(t.item), digits = String(all.length).length;
+  if (all.length < 2) return [{ tile: t, name: tileName(t, n) }];
+  return all.map((p, k) => ({ tile: { ...t, item: p, i: 0, j: 0 }, name: `post-${pad(n)}_slide-${String(k + 1).padStart(digits, '0')}.jpg` }));
+}
 function orderText(order) {
   const F = fmt(), lines = [
     'Instagram grid — posting order',
     `Made ${today()} · ${order.length} posts · ${F.W}x${F.H} JPEG`,
     '',
     'Post these one at a time, in this order. post-01 goes up first;',
-    'the last file ends up top-left on your profile.',
+    'the last post ends up top-left on your profile.',
+    ...(order.some(t => t.item.slides) ? ['Files with "slide" in the name go up together: choose them all at once, in order, for one post.'] : []),
     ''];
   order.forEach((t, i) => {
     const parts = t.item.w * t.item.h, rec = images.get(t.item.imageId);
-    lines.push(`${pad(i + 1)}.  ${tileName(t, i + 1)}    ${rec.name}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
+    if (t.item.slides) {
+      const files = tileFiles(t, i + 1);
+      lines.push(`${pad(i + 1)}.  One post with ${files.length} photos (row ${t.r + 1}, column ${t.c + 1}):`, ...files.map(f => `       ${f.name}    ${images.get(f.tile.item.imageId).name}`));
+    } else lines.push(`${pad(i + 1)}.  ${tileName(t, i + 1)}    ${rec.name}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
     if (t.item.caption) lines.push(...t.item.caption.split(/\r?\n/).map(l => '       ' + l), '');
   });
   const msgs = checks();
@@ -1566,15 +1711,15 @@ async function exportZip() {
   const btn = $('#btnZip'), label = btn.textContent; btn.disabled = true;
   try {
     await withBusy('Rendering tiles…', async () => {
-      const cache = new Map(), files = [];
-      for (let i = 0; i < order.length; i++) {
-        btn.textContent = `Rendering ${i + 1}/${order.length}…`;
-        files.push({ name: tileName(order[i], i + 1), blob: await renderTileBlob(order[i], cache) });
+      const cache = new Map(), files = [], all = order.flatMap((t, i) => tileFiles(t, i + 1));
+      for (let i = 0; i < all.length; i++) {
+        btn.textContent = `Rendering ${i + 1}/${all.length}…`;
+        files.push({ name: all[i].name, blob: await renderTileBlob(all[i].tile, cache) });
       }
       files.push({ name: 'posting-order.txt', blob: new Blob([orderText(order)], { type: 'text/plain' }) });
       download(await makeZip(files), `instagram-grid_${today()}.zip`);
     });
-    toast(`Saved ${order.length} tiles. Post them starting with post-01.`);
+    toast(`Saved ${order.length} post${order.length > 1 ? 's' : ''}. Put them up starting with post-01.`);
   } catch (e) { console.error(e); toast('Export failed — one of the photos could not be rendered.'); }
   btn.textContent = label; btn.disabled = !state.items.length;
 }
@@ -1689,10 +1834,13 @@ async function postRun(all) {
   const order = postingOrder();
   const todo = order.map((t, i) => ({ t, n: i + 1 })).filter(x => !state.posted[x.t.key]);
   if (!todo.length) return;
-  const batch = all ? todo : todo.slice(0, 1), many = batch.length > 1;
+  const several = todo.findIndex(x => x.t.item.slides);      // this route sends one photo per post, so it stops before a post that holds more
+  if (several === 0) { run.error = `Post #${todo[0].n} has several photos and has to be posted by hand. Save its photos from the list, post them, tick it, then carry on here.`; renderAll(); return; }
+  const batch = all ? todo.slice(0, several < 0 ? todo.length : several) : todo.slice(0, 1), many = batch.length > 1;
   const firstOpen = order.findIndex(t => !state.posted[t.key]);
   const warn = checks().filter(m => m.level === 'warn').map(m => m.text);
   if (order.some((t, i) => i > firstOpen && state.posted[t.key])) warn.push('Later posts are already ticked while earlier ones are not, so your profile may not end up matching this layout.');
+  if (all && several > 0) warn.push(`Post #${todo[several].n} has several photos and has to be posted by hand, so this run stops before it.`);
   const lines = server.practice
     ? [`Practice run: ${batch.length} post${many ? 's' : ''}. Nothing will be sent to Instagram.`]
     : [`Publish ${batch.length} post${many ? 's' : ''} to @${server.username} now?`, '',
@@ -1747,9 +1895,10 @@ async function postRun(all) {
 }
 
 // ---------- persistence ----------
+const savedPhoto = ({ imageId, z, cx, cy, frame }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined });
 function serialize() {
   return { format: state.format, bg: state.bg, sharpen: state.sharpen, showOrder: state.showOrder, posted: { ...state.posted }, links: { ...state.links },
-    items: state.items.map(({ id, imageId, row, col, w, h, z, cx, cy, caption, frame }) => ({ id, imageId, row, col, w, h, z, cx, cy, caption: caption || '', frame: frame ? { ...frame } : undefined })) };
+    items: state.items.map(it => ({ id: it.id, row: it.row, col: it.col, w: it.w, h: it.h, caption: it.caption || '', ...savedPhoto(it), slides: it.slides ? it.slides.map(savedPhoto) : undefined })) };
 }
 function cleanFrame(f) {
   if (!f || typeof f !== 'object') return null;
@@ -1767,14 +1916,15 @@ function applyState(p) {
   state.sharpen = Object.hasOwn(SHARPEN, p.sharpen) ? p.sharpen : 'std';
   state.showOrder = p.showOrder !== false;
   state.items = []; state.selected = null;
+  const photo = raw => ({ imageId: String(raw.imageId), z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: cleanFrame(raw.frame) || undefined });
   for (const raw of Array.isArray(p.items) ? p.items : []) {
-    if (!raw || !images.has(String(raw.imageId))) continue;
+    const list = raw ? [raw, ...(Array.isArray(raw.slides) ? raw.slides : [])].filter(q => q && images.has(String(q.imageId))).slice(0, MAXPHOTOS).map(photo) : [];
+    if (!list.length) continue;
     const w = int(raw.w, 1, COLS, 1), h = int(raw.h, 1, MAXH, 1);
-    const it = { id: String(raw.id || uid()), imageId: String(raw.imageId), w, h, col: int(raw.col, 0, COLS - w, 0), row: int(raw.row, 0, 500, 0),
-      z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), caption: String(raw.caption || '').slice(0, 2200) };
-    const frame = cleanFrame(raw.frame); if (frame) it.frame = frame;
+    const it = { id: String(raw.id || uid()), w, h, col: int(raw.col, 0, COLS - w, 0), row: int(raw.row, 0, 500, 0), caption: String(raw.caption || '').slice(0, 2200), ...list[0] };
+    if (list.length > 1 && oneTile(it)) it.slides = list.slice(1).map(q => ({ id: uid(), w: 1, h: 1, ...q }));
     if (overlapping(it.row, it.col, w, h, it.id).length) continue;
-    clampItem(it); state.items.push(it);
+    photosOf(it).forEach(clampItem); state.items.push(it);
   }
   const keys = new Set(tiles().map(t => t.key)); state.posted = {}; state.links = {};
   for (const k of Object.keys(p.posted && typeof p.posted === 'object' ? p.posted : {})) if (keys.has(k)) state.posted[k] = true;
@@ -1864,10 +2014,10 @@ async function openProjectFile(file) {
 function bindUI() {
   const sel = $('#format');
   for (const [k, f] of Object.entries(FORMATS)) sel.append(el('option', { value: k, text: f.label }));
-  sel.addEventListener('change', () => { state.format = sel.value; state.items.forEach(clampItem); changed(); });
+  sel.addEventListener('change', () => { state.format = sel.value; state.items.flatMap(photosOf).forEach(clampItem); changed(); });
   $('#bg').addEventListener('input', e => {
     state.bg = e.target.value; document.documentElement.style.setProperty('--post-bg', state.bg);
-    for (const it of state.items) if (framed(it)) repositionItem(it);      // frames are drawn in the fill color
+    for (const it of state.items.flatMap(photosOf)) if (framed(it)) repositionItem(it);      // frames are drawn in the fill color
     save();
   });
   $('#sharpen').addEventListener('change', e => { state.sharpen = e.target.value; save(); });
@@ -1875,8 +2025,7 @@ function bindUI() {
   $('#btnAdd').addEventListener('click', () => { pick = { mode: 'library' }; $('#filePick').click(); });
   $('#btnZip').addEventListener('click', exportZip);
   $('#btnPlaceAll').addEventListener('click', () => {
-    const used = new Set(state.items.map(it => it.imageId));
-    placeMany([...images.keys()].filter(id => !used.has(id)), 0, false);
+    placeMany([...images.keys()].filter(id => !timesUsed(id)), 0, false);
   });
   $('#btnRowTop').addEventListener('click', () => { state.items.forEach(it => { it.row++; }); changed(); });
   $('#btnCompact').addEventListener('click', () => {
@@ -1894,7 +2043,11 @@ function bindUI() {
     if (p.mode === 'cell') placeMany(recs.map(r => r.id), p.index, false);
     else if (p.mode === 'replace') {
       const it = state.items.find(x => x.id === p.itemId);
-      if (it) swapPhoto(it, recs[0].id);
+      if (it) swapPhoto(photosOf(it)[p.n] || it, recs[0].id, it);
+      changed();
+    } else if (p.mode === 'post') {
+      const it = state.items.find(x => x.id === p.itemId);
+      if (it) addToPost(it, recs.map(r => r.id));
       changed();
     } else renderAll();
   });
@@ -1910,7 +2063,7 @@ function bindUI() {
   window.addEventListener('keydown', e => {
     if (run.active || busyCount || e.target.closest('input, select, textarea')) return;
     const it = selItem();
-    if (e.key === 'Escape' && it) { state.selected = null; renderAll(); }
+    if (e.key === 'Escape' && (it || chosen.size)) { state.selected = null; chosen.clear(); renderAll(); }
     if ((e.key === 'Delete' || (isMac && e.key === 'Backspace')) && it) { e.preventDefault(); takeOff(it); }      // a Mac's delete key sends Backspace
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && putBack()) e.preventDefault();
   });
@@ -1936,7 +2089,7 @@ async function init() {
   syncControls(); renderAll();
   await refreshServer(true); renderAll();
 }
-window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, get server() { return server; } };
+window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, get server() { return server; } };
 init();
 })();
 </script>
