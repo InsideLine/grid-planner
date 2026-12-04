@@ -100,6 +100,10 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .cell.posted .badge{background:var(--accent);color:var(--accent-ink)}
 .selbox{position:absolute;border:2px solid var(--accent);border-radius:2px;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.7)}
 .ghost{position:absolute;border:2px dashed var(--accent);background:color-mix(in srgb,var(--accent) 20%,transparent);pointer-events:none;border-radius:2px;z-index:5}
+.ghost{display:grid;place-items:center}
+.ghost span,.cell.drop[data-hint]:not([data-hint=""])::after{background:var(--accent);color:var(--accent-ink);font:600 11.5px/1.3 system-ui,sans-serif;padding:4px 8px;border-radius:9px;text-align:center}
+.ghost span:empty{display:none}
+.cell.drop[data-hint]:not([data-hint=""])::after{content:attr(data-hint);position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:88%}
 .ghost.bad{border-color:var(--danger);background:color-mix(in srgb,var(--danger) 16%,transparent)}
 
 /* checks */
@@ -243,7 +247,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
     <div class="stageCard">
       <div class="stageHead">
         <h2>Profile grid preview</h2>
-        <p class="muted">Newest post sits top-left. Drag photos to move or swap them.</p>
+        <p class="muted">Newest post sits top-left. Drag a photo to an empty tile to move it, or onto another photo to put both in one post. Hold Shift to swap them instead.</p>
       </div>
       <div id="gridWrap"><div id="grid" class="grid"></div></div>
       <div class="rowTools">
@@ -421,30 +425,56 @@ function setPhotos(post, list) {
   if (rest.length) post.slides = rest.map(p => ({ id: uid(), w: 1, h: 1, ...p })); else delete post.slides;
   photosOf(post).forEach(clampItem);
 }
-// The post a photo has to itself: one tile, nothing else in it, not on Instagram yet. Grouping moves such a photo instead of doubling it.
-const ownPost = id => state.items.find(it => it.imageId === id && oneTile(it) && !it.slides && !state.posted[it.id + ':0:0']) || null;
+// Where a photo is on the grid, if it can still move: in a post that fills one tile and is not on Instagram yet. The selected post is looked at first.
+const onInstagram = it => !!state.posted[it.id + ':0:0'];
+function findPhoto(id, not) {
+  const sel = selItem();
+  for (const post of sel ? [sel, ...state.items] : state.items) {
+    const photo = post !== not && oneTile(post) && !onInstagram(post) && photosOf(post).find(p => p.imageId === id);
+    if (photo) return { post, photo };
+  }
+  return null;
+}
+// Takes a photo off wherever it is, with its crop and frame (and its caption if it was alone there), so that it moves instead of being doubled.
+function lift(id, not, frame) {
+  const at = findPhoto(id, not);
+  if (!at) return { imageId: id, z: 1, cx: 0.5, cy: 0.5, frame, caption: '' };
+  const { post, photo } = at, rest = photosOf(post).filter(p => p !== photo);
+  const out = { imageId: id, z: photo.z, cx: photo.cx, cy: photo.cy, frame: photo.frame, caption: rest.length ? '' : post.caption };
+  if (rest.length) setPhotos(post, rest); else removeItem(post);
+  return out;
+}
+const oneCaption = list => list.map(p => p.caption).filter(Boolean).join('\n\n').slice(0, 2200);
 function addToPost(post, ids) {
   const have = photosOf(post), here = new Set(have.map(p => p.imageId));
   const fresh = [...new Set(ids)].filter(id => images.has(id) && !here.has(id)), take = fresh.slice(0, Math.max(0, MAXPHOTOS - have.length)), left = fresh.length - take.length;
   if (take.length) {
-    const own = take.map(ownPost), look = framed(post) ? post.frame : null;      // a photo that is new to the grid takes the post's frame
-    setPhotos(post, [...have, ...take.map((imageId, n) => own[n] || { imageId, z: 1, cx: 0.5, cy: 0.5, frame: look ? { ...look, note: '' } : undefined })]);
-    post.caption = [post.caption, ...own.map(o => o && o.caption)].filter(Boolean).join('\n\n').slice(0, 2200);
-    for (const o of own) if (o) removeItem(o);
+    const look = framed(post) ? post.frame : null;      // a photo that is new to the grid takes the post's frame
+    const added = take.map(id => lift(id, post, look ? { ...look, note: '' } : undefined));
+    post.caption = oneCaption([post, ...added]);
+    setPhotos(post, [...have, ...added]);
     clearPosted(post); state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: have.length };
   }
   if (left) toast(`Instagram takes up to ${MAXPHOTOS} photos in one post, so ${left} ${left > 1 ? 'were' : 'was'} left out.`);
   else if (!take.length) toast('That is already in this post.');
 }
+function joinPosts(post, other) {        // everything in the other post goes to the end of this one
+  const n = photosOf(post).length;
+  post.caption = oneCaption([post, other]);
+  setPhotos(post, [...photosOf(post), ...photosOf(other)]);
+  removeItem(other); state.selected = post.id; shown = { post: post.id, n };
+}
 function makePost(ids, cell) {           // cell: where to put it; otherwise where one of the photos already is, or the first free tile
   ids = ids.filter(id => images.has(id)); if (!ids.length) return;
   const extra = ids.length - MAXPHOTOS; ids = ids.slice(0, MAXPHOTOS);
-  const there = ids.map(ownPost).find(Boolean), at = cell || (there ? { r: there.row, c: there.col } : firstFree());
-  let post = ownPost(ids[0]);
-  if (post) { post.row = at.r; post.col = at.c; } else post = newItem(ids[0], at.r, at.c);
+  const from = ids.map(id => findPhoto(id)), there = from.find(f => f && !f.post.slides), at = cell || (there ? { r: there.post.row, c: there.post.col } : firstFree());
+  const apart = ids.length === 1 && from[0] && from[0].post.slides;
+  const first = lift(ids[0]), post = newItem(ids[0], at.r, at.c);
+  setPhotos(post, [first]); post.caption = first.caption;
   if (ids.length > 1) addToPost(post, ids.slice(1));
   state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: 0 }; chosen.clear(); changed();
-  toast(`${ids.length} photos are now one post.` + (extra > 0 ? ` Instagram takes up to ${MAXPHOTOS}, so ${extra} ${extra > 1 ? 'were' : 'was'} left out.` : ''));
+  if (apart) toast('Separated. That photo is now a post of its own.');
+  if (ids.length > 1) toast(`${ids.length} photos are now one post.` + (extra > 0 ? ` Instagram takes up to ${MAXPHOTOS}, so ${extra} ${extra > 1 ? 'were' : 'was'} left out.` : ''));
 }
 function movePhoto(post, from, to) {
   const list = photosOf(post);
@@ -459,21 +489,29 @@ function removeItem(it) {
   state.items = state.items.filter(x => x !== it); clearPosted(it);
   if (state.selected === it.id) state.selected = null;
 }
-// Taking a photo off the grid by hand can be undone once (Ctrl+Z, or ⌘Z on a Mac): its crop, caption, frame and ticks come back with it.
+// The last change to what sits where can be undone once (Ctrl+Z, or ⌘Z on a Mac): the posts it touched come back as they were,
+// with their crops, captions, frames and ticks. If one of them has been edited since, nothing is undone, so no later work is lost.
 let undo = null;
-function takeOff(it) {
-  const mine = k => k.startsWith(it.id + ':');
-  undo = { it, posted: Object.keys(state.posted).filter(mine), links: Object.entries(state.links).filter(([k]) => mine(k)) };
-  removeItem(it); changed(); toast(`Taken off the grid. ${UNDO_KEY} puts it back.`);
+function undoable(fn) {
+  const before = state.items.map(it => structuredClone(it)), posted = { ...state.posted }, links = { ...state.links };
+  fn();
+  const now = new Map(state.items.map(it => [it.id, JSON.stringify(it)])), was = new Set(before.map(it => it.id));
+  const posts = before.filter(it => now.get(it.id) !== JSON.stringify(it)), made = state.items.filter(it => !was.has(it.id)).map(it => it.id);
+  if (!posts.length && !made.length) return;
+  const ids = [...made, ...posts.map(it => it.id)], mine = ([k]) => posts.some(it => k.startsWith(it.id + ':'));
+  undo = { posts, ids, after: ids.map(id => now.get(id)), posted: Object.entries(posted).filter(mine), links: Object.entries(links).filter(mine) };
 }
+function takeOff(it) { undoable(() => removeItem(it)); changed(); toast(`Taken off the grid. ${UNDO_KEY} puts it back.`); }
 function putBack() {
   const u = undo; undo = null;
   if (!u) return false;
-  if (!images.has(u.it.imageId) || overlapping(u.it.row, u.it.col, u.it.w, u.it.h, u.it.id).length) { toast('Its place on the grid has been taken, so the photo was not put back.'); return true; }
-  state.items.push(u.it);
-  for (const k of u.posted) state.posted[k] = true;
-  for (const [k, v] of u.links) state.links[k] = v;
-  state.selected = u.it.id; tab = 'edit'; changed();
+  const now = new Map(state.items.map(it => [it.id, JSON.stringify(it)]));
+  if (u.ids.some((id, n) => now.get(id) !== u.after[n])) { toast('That post has been changed since, so the move was not undone.'); return true; }
+  if (u.posts.some(p => overlapping(p.row, p.col, p.w, p.h, p.id).some(o => !u.ids.includes(o.id)))) { toast('Its place on the grid has been taken, so nothing was put back.'); return true; }
+  for (const it of state.items.filter(x => u.ids.includes(x.id))) removeItem(it);
+  state.items.push(...u.posts);
+  Object.assign(state.posted, Object.fromEntries(u.posted)); Object.assign(state.links, Object.fromEntries(u.links));
+  state.selected = u.posts.length ? u.posts[0].id : null; tab = 'edit'; changed();
   return true;
 }
 function swapPhoto(it, imageId, post = it) {       // a different photo in the same place: the crop starts over, the words stay
@@ -497,18 +535,22 @@ function placeMany(ids, startIdx, replaceFirst) {
   if (last) { state.selected = last.id; tab = 'edit'; }
   changed();
 }
-function moveKind(it, row, col) {
+function moveKind(it, row, col, swap) {  // what dropping it there would do; swap: Shift is held
   if (row === it.row && col === it.col) return 'same';
-  const o = overlapping(row, col, it.w, it.h, it.id);
-  if (!o.length) return 'ok';
-  if (o.length === 1 && o[0].w === it.w && o[0].h === it.h && o[0].row === row && o[0].col === col) return 'swap';
-  return 'bad';
+  const o = overlapping(row, col, it.w, it.h, it.id), other = o[0];
+  if (!other) return 'ok';
+  if (o.length > 1 || other.w !== it.w || other.h !== it.h || other.row !== row || other.col !== col) return 'bad';
+  if (swap || !oneTile(it) || onInstagram(it) || onInstagram(other)) return 'swap';
+  return photosOf(it).length + photosOf(other).length > MAXPHOTOS ? 'full' : 'join';
 }
-function applyMove(it, row, col) {
-  const kind = moveKind(it, row, col);
+function applyMove(it, row, col, swap) {
+  const kind = moveKind(it, row, col, swap);
   if (kind === 'same') return false;
   if (kind === 'bad') { toast('That spot overlaps a photo of a different size. Move that one out of the way first.'); return false; }
-  if (kind === 'swap') { const o = overlapping(row, col, it.w, it.h, it.id)[0]; o.row = it.row; o.col = it.col; }
+  if (kind === 'full') { toast(`Together that would be more than ${MAXPHOTOS} photos, the most Instagram takes in one post.`); return false; }
+  const other = overlapping(row, col, it.w, it.h, it.id)[0];
+  if (kind === 'join') { joinPosts(other, it); toast(`Added. That post now has ${photosOf(other).length} photos. ${UNDO_KEY} undoes it.`); return true; }
+  if (kind === 'swap') { other.row = it.row; other.col = it.col; }
   it.row = row; it.col = col; return true;
 }
 function setSpan(it, w, h) {
@@ -978,7 +1020,7 @@ function removeImage(id) {
   chosen.delete(id);
   URL.revokeObjectURL(rec.fullUrl); if (rec.url !== rec.fullUrl) URL.revokeObjectURL(rec.url);
   if (fullPic.id === id) fullPic = { id: null, el: null };
-  if (undo && photosOf(undo.it).some(p => p.imageId === id)) undo = null;
+  if (undo && undo.posts.flatMap(photosOf).some(p => p.imageId === id)) undo = null;
   images.delete(id); dbDelImage(id);
 }
 
@@ -1089,8 +1131,8 @@ function renderChosen() {
   bar.hidden = !n;
   bar.replaceChildren(...(n ? [
     el('div', { class: 'who' }, el('strong', { text: `${n} photo${n > 1 ? 's' : ''} chosen` }), el('button', { class: 'linkBtn', text: 'Clear', onclick: () => { chosen.clear(); renderChosen(); } })),
-    n > 1 ? el('button', { class: 'primary wide', text: 'Make one post', onclick: () => makePost(ids) }) : null,
-    post && oneTile(post) ? el('button', { class: 'wide', text: 'Add to selected post', onclick: () => { addToPost(post, ids); chosen.clear(); changed(); } }) : null,
+    n > 1 ? el('button', { class: 'primary wide', text: 'Make one post', onclick: () => undoable(() => makePost(ids)) }) : null,
+    post && oneTile(post) ? el('button', { class: 'wide', text: 'Add to selected post', onclick: () => { undoable(() => addToPost(post, ids)); chosen.clear(); changed(); } }) : null,
     n === 1 ? el('p', { class: 'muted small', text: 'Click more photos, in the order people will swipe, to put them in one post.' }) : null].filter(Boolean) : []));
 }
 
@@ -1105,8 +1147,9 @@ function helpEl() {
       el('li', { text: 'Add photos, then drag them onto the grid (or click an empty tile).' }),
       el('li', { text: `From Google Photos: select the photos on photos.google.com and press Shift+D. Drag the zip that downloads onto this page, or pick it with “Add photos” — no need to unzip it.${isMac ? ' If Safari unzips it into a folder, drag the folder in instead.' : ''}` }),
       el('li', { text: 'Click a photo and choose how many columns and rows it should cover. Drag inside the editor to reposition, scroll to zoom.' }),
-      el('li', { text: 'To put several photos in one post, click them in the photo list in the order people will swipe, then choose “Make one post”.' }),
-      el('li', { text: 'Drag photos around the grid until the layout looks right.' }),
+      el('li', { text: 'To put several photos in one post, drag one onto another. Or click them in the photo list in the order people will swipe, then choose “Make one post”.' }),
+      el('li', { text: 'To take a photo out of a post, drag it from “Photos in this post” (or from the photo list) to an empty tile.' }),
+      el('li', { text: 'Drag photos around the grid until the layout looks right. Hold Shift while dropping to swap two photos.' }),
       el('li', { text: 'Open “Posting order” and post the tiles one at a time, starting from #1.' })),
     el('h3', { text: 'Good to know' }),
     el('ul', null,
@@ -1181,7 +1224,7 @@ function renderEditor(pane) {
   else {
     if (many) photoGroup.append(
       el('div', { class: 'strip' }, photos.map((p, n) => {
-        const b = el('button', { draggable: true, dataset: { n }, 'aria-pressed': String(n === at), 'aria-label': `Photo ${n + 1}${n ? '' : ', the cover'}`, title: `${n ? '' : 'Cover · '}${images.get(p.imageId).name}\nDrag to change the order`,
+        const b = el('button', { draggable: true, dataset: { n }, 'aria-pressed': String(n === at), 'aria-label': `Photo ${n + 1}${n ? '' : ', the cover'}`, title: `${n ? '' : 'Cover · '}${images.get(p.imageId).name}\nDrag to change the order, or onto the grid to separate it`,
           onclick: () => { shown = { post: post.id, n }; renderAll(); } }, sliceEl(p, 0, 0, 46, 'post'), el('span', { class: 'no', text: n ? n + 1 : 'Cover' }));
         b.addEventListener('dragstart', e => { e.dataTransfer.setData(SLIDE_DRAG, String(n)); e.dataTransfer.effectAllowed = 'all'; });
         return b;
@@ -1190,7 +1233,7 @@ function renderEditor(pane) {
         el('button', { text: '← Earlier', disabled: at === 0, onclick: () => movePhoto(post, at, at - 1) }),
         el('button', { text: 'Later →', disabled: at === photos.length - 1, onclick: () => movePhoto(post, at, at + 1) }),
         el('button', { text: 'Take out', title: 'Take this photo out of the post', onclick: () => {
-          setPhotos(post, photos.filter(p => p !== it)); clearPosted(post); shown = { post: post.id, n: at }; changed(); toast('Taken out of the post. It is still in your photo list.');
+          undoable(() => { setPhotos(post, photos.filter(p => p !== it)); clearPosted(post); }); shown = { post: post.id, n: at }; changed(); toast('Taken out of the post. It is still in your photo list.');
         } })));
     photoGroup.append(el('button', { class: 'wide', text: 'Add photos to this post…', disabled: photos.length >= MAXPHOTOS, onclick: () => { pick = { mode: 'post', itemId: post.id }; $('#filePick').click(); } }));
     const ours = e => isOurDrag(e) || (many && e.dataTransfer && e.dataTransfer.types.includes(SLIDE_DRAG));
@@ -1202,7 +1245,7 @@ function renderEditor(pane) {
       const from = e.dataTransfer.getData(SLIDE_DRAG), over = e.target.closest('[data-n]');
       if (from) { movePhoto(post, +from, over ? +over.dataset.n : photos.length - 1); return; }
       const ids = e.dataTransfer.files.length ? (await importFiles(await droppedFiles(e.dataTransfer))).map(r => r.id) : draggedIds(e);
-      if (ids.length) { addToPost(post, ids); chosen.clear(); }
+      if (ids.length) { undoable(() => addToPost(post, ids)); chosen.clear(); }
       changed();
     });
   }
@@ -1429,11 +1472,13 @@ function cellFromPoint(x, y, loose) {
   else if (c < 0 || c >= COLS || r < 0 || r >= state.rows) return null;
   return { r, c };
 }
-function showGhost(row, col, w, h, ok) {
-  if (!ghost) ghost = el('div', { class: 'ghost' });
+const GHOST_TEXT = { join: 'Add to this post', swap: 'Swap places', full: 'Too many photos' };
+function showGhost(row, col, w, h, kind) {
+  if (!ghost) ghost = el('div', { class: 'ghost' }, el('span'));
+  ghost.firstChild.textContent = GHOST_TEXT[kind] || '';
   const { dw, dh } = metrics;
   Object.assign(ghost.style, { left: col * (dw + GAP) + 'px', top: row * (dh + GAP) + 'px', width: w * dw + (w - 1) * GAP + 'px', height: h * dh + (h - 1) * GAP + 'px' });
-  ghost.classList.toggle('bad', !ok);
+  ghost.classList.toggle('bad', kind === 'bad' || kind === 'full');
   if (!ghost.isConnected) grid.append(ghost);
 }
 grid.addEventListener('pointerdown', e => {
@@ -1451,14 +1496,18 @@ grid.addEventListener('pointermove', e => {
   drag.moved = true;
   const p = cellFromPoint(e.clientX, e.clientY, true);
   drag.col = clamp(p.c - drag.offC, 0, COLS - drag.it.w); drag.row = Math.max(0, p.r - drag.offR);
-  showGhost(drag.row, drag.col, drag.it.w, drag.it.h, moveKind(drag.it, drag.row, drag.col) !== 'bad');
+  drawDrag(e);
 });
+const drawDrag = e => showGhost(drag.row, drag.col, drag.it.w, drag.it.h, moveKind(drag.it, drag.row, drag.col, e.shiftKey));
+for (const type of ['keydown', 'keyup']) window.addEventListener(type, e => { if (e.key === 'Shift' && drag && drag.moved) drawDrag(e); });      // the label follows the key at once
 const endDrag = e => {
   if (!drag) return;
   const d = drag; drag = null; if (ghost) ghost.remove();
   if (!d.moved) return;
   suppressClick = true; setTimeout(() => { suppressClick = false; }, 0);
-  if (e.type === 'pointerup' && applyMove(d.it, d.row, d.col)) changed();
+  if (e.type !== 'pointerup') return;
+  let done = false; undoable(() => { done = applyMove(d.it, d.row, d.col, e.shiftKey); });
+  if (done) changed();
 };
 grid.addEventListener('pointerup', endDrag);
 grid.addEventListener('pointercancel', endDrag);
@@ -1474,32 +1523,42 @@ $('#stage').addEventListener('pointerdown', e => {
 });
 
 // drag photos in from the list or from a folder
-const setDropCell = cell => { if (dropCell === cell) return; if (dropCell) dropCell.classList.remove('drop'); dropCell = cell; if (cell) cell.classList.add('drop'); };
+const setDropCell = (cell, hint = '') => {
+  if (dropCell && dropCell !== cell) dropCell.classList.remove('drop');
+  dropCell = cell; if (cell) { cell.classList.add('drop'); cell.dataset.hint = hint; }
+};
 const SLIDE_DRAG = 'application/x-grid-slide';      // a photo dragged within its post, to change the order
 const draggedIds = e => { try { return JSON.parse(e.dataTransfer.getData('application/x-grid-image')).filter(id => images.has(id)); } catch (err) { return []; } };
 const isOurDrag = e => e.dataTransfer && (e.dataTransfer.types.includes('Files') || e.dataTransfer.types.includes('application/x-grid-image'));
+const forGrid = e => isOurDrag(e) || (e.dataTransfer && e.dataTransfer.types.includes(SLIDE_DRAG));
+const isSlide = e => e.dataTransfer.types.includes(SLIDE_DRAG);
 grid.addEventListener('dragover', e => {
-  if (!isOurDrag(e)) return;
+  if (!forGrid(e)) return;
   e.preventDefault(); e.dataTransfer.dropEffect = 'copy';
-  const p = cellFromPoint(e.clientX, e.clientY);
-  setDropCell(p ? grid.querySelector(`.cell[data-r="${p.r}"][data-c="${p.c}"]`) : null);
+  const p = cellFromPoint(e.clientX, e.clientY), ex = p && itemAt(p.r, p.c), own = ex && isSlide(e) && ex.id === state.selected;
+  setDropCell(p && !own ? grid.querySelector(`.cell[data-r="${p.r}"][data-c="${p.c}"]`) : null,
+    !ex ? '' : e.shiftKey && !isSlide(e) && !ex.slides ? 'Replace' : oneTile(ex) ? 'Add to this post' : isSlide(e) ? 'Split photo' : 'Hold Shift to replace');
 });
 grid.addEventListener('dragleave', e => { if (!grid.contains(e.relatedTarget)) setDropCell(null); });
+// On an empty tile a photo gets a post of its own; on another photo it joins that post. Shift puts it in the other's place instead.
 grid.addEventListener('drop', async e => {
-  if (!isOurDrag(e)) return;
+  if (!forGrid(e)) return;
   e.preventDefault(); e.stopPropagation(); setDropCell(null);
   const p = cellFromPoint(e.clientX, e.clientY); if (!p) return;
-  const idx = p.r * COLS + p.c;
-  if (e.dataTransfer.files.length) {
-    const recs = await importFiles(await droppedFiles(e.dataTransfer));
-    if (recs.length) placeMany(recs.map(r => r.id), idx, true); else renderAll();
-  } else {
-    const ids = draggedIds(e), ex = itemAt(p.r, p.c);
-    if (ids.length === 1) placeMany(ids, idx, true);
-    else if (ids.length && !ex) makePost(ids, p);
-    else if (ids.length && oneTile(ex)) { addToPost(ex, ids); chosen.clear(); changed(); }
-    else if (ids.length) toast('That photo is split across several tiles, so others can’t join it. Drop these on an empty tile.');
-  }
+  const slide = isSlide(e), files = e.dataTransfer.files.length > 0, source = slide ? selItem() : null, replace = e.shiftKey && !slide;
+  const out = source && photosOf(source)[+e.dataTransfer.getData(SLIDE_DRAG)], idx = p.r * COLS + p.c;
+  if (slide && (!out || itemAt(p.r, p.c) === source)) return;
+  const ids = slide ? [out.imageId] : files ? (await importFiles(await droppedFiles(e.dataTransfer))).map(r => r.id) : draggedIds(e);
+  if (!ids.length) { renderAll(); return; }
+  const ex = itemAt(p.r, p.c);
+  undoable(() => {
+    if (!ex && !files) makePost(ids, p);
+    else if (!ex || replace) placeMany(ids, idx, true);                 // photos straight from a folder go one to a tile
+    else if (oneTile(ex)) { addToPost(ex, ids); chosen.clear(); changed(); }
+    else if (files) placeMany(ids, idx, false);
+    else toast('That photo is split across several tiles, so others can’t join it. Drop on an empty tile, or hold Shift to replace it.');
+  });
+  if (slide && !ex && source.slides && state.items.includes(source)) { state.selected = source.id; renderAll(); }      // more photos may be on their way out
 });
 window.addEventListener('dragover', e => { if (isOurDrag(e)) e.preventDefault(); });
 window.addEventListener('drop', async e => {
@@ -1969,7 +2028,7 @@ async function restore() {
 }
 function clearEverything() {
   for (const id of [...images.keys()]) removeImage(id);
-  state.items = []; state.posted = {}; state.links = {}; state.selected = null;
+  state.items = []; state.posted = {}; state.links = {}; state.selected = null; undo = null;
 }
 
 const blobToDataURL = blob => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); });
@@ -2047,7 +2106,7 @@ function bindUI() {
       changed();
     } else if (p.mode === 'post') {
       const it = state.items.find(x => x.id === p.itemId);
-      if (it) addToPost(it, recs.map(r => r.id));
+      if (it) undoable(() => addToPost(it, recs.map(r => r.id)));
       changed();
     } else renderAll();
   });
