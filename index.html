@@ -72,6 +72,8 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .hint{font-size:12.5px;margin-top:12px;text-align:center}
 
 /* library */
+#libCount{font-weight:400;margin-left:4px}
+#btnSort{font-size:12px;padding:3px 9px}
 .libList{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .thumb{position:relative;aspect-ratio:3/4;border-radius:6px;overflow:hidden;background:var(--tile-empty);cursor:grab;border:1px solid var(--line)}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
@@ -236,7 +238,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 
 <main>
   <aside class="panel" id="library">
-    <div class="panelHead"><h2>Photos</h2><span id="libCount" class="muted"></span></div>
+    <div class="panelHead"><h2>Photos <span id="libCount" class="muted"></span></h2><button id="btnSort" hidden></button></div>
     <div id="libList" class="libList"></div>
     <div id="libEmpty" class="empty">Add photos, or drop them anywhere on this page — a zip from Google Photos works too.<br>Then drag them onto the grid.</div>
     <button id="btnPlaceAll" class="wide">Place unused photos</button>
@@ -304,7 +306,7 @@ const FUJI_FILM = { 0x0: 'Provia', 0x100: 'Studio Portrait', 0x110: 'Studio Port
 const FUJI_MONO = { 0x300: 'Monochrome', 0x301: 'Monochrome + R', 0x302: 'Monochrome + Ye', 0x303: 'Monochrome + G', 0x310: 'Sepia', 0x500: 'Acros', 0x501: 'Acros + R', 0x502: 'Acros + Ye', 0x503: 'Acros + G' };
 
 // ---------- state ----------
-const state = { format: '4x5', bg: '#ffffff', sharpen: 'std', showOrder: true, rows: 4, items: [], posted: {}, links: {}, selected: null };
+const state = { format: '4x5', bg: '#ffffff', sharpen: 'std', showOrder: true, sort: '', rows: 4, items: [], posted: {}, links: {}, selected: null };
 let server = null;                      // status from server.py; stays null when the page is opened as a plain file
 const inProgram = !!(window.chrome && window.chrome.webview);   // running inside Grid Planner.exe, which has no posting server
 const isMac = /^mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
@@ -1093,10 +1095,24 @@ function renderGrid() {
   $('#checks').replaceChildren(...checks().map(m => el('div', { class: 'msg ' + m.level, text: m.text })));
 }
 
+// The photo list is in the order photos were added until it is sorted by the date they were taken: state.sort is 'old' (oldest first) or 'new'.
+// Photos taken in the same second go by file name; photos that carry no date stay at the end either way.
+const SORTS = { old: 'Oldest first ↑', new: 'Newest first ↓' };
+function takenAt(rec) {
+  const d = /^(\d{4})[:-](\d\d)[:-](\d\d)(?:\D(\d\d):(\d\d):(\d\d))?/.exec(rec.exif.date || '');
+  return d && +d[1] >= 1900 && +d[2] ? d.slice(1).map(n => n || '00').join('') : '';
+}
+function listedPhotos() {
+  const all = [...images.values()];
+  if (!state.sort) return all;
+  const way = state.sort === 'new' ? -1 : 1, dated = all.filter(takenAt).map(rec => ({ rec, t: takenAt(rec) }));
+  dated.sort((a, b) => way * (a.t < b.t ? -1 : a.t > b.t ? 1 : a.rec.name.localeCompare(b.rec.name, undefined, { numeric: true })));
+  return [...dated.map(d => d.rec), ...all.filter(rec => !takenAt(rec))];
+}
 function renderLibrary() {
   const list = $('#libList'); list.replaceChildren();
   let unused = 0;
-  for (const rec of images.values()) {
+  for (const rec of listedPhotos()) {
     const used = timesUsed(rec.id);
     if (!used) unused++;
     const card = el('div', { class: 'thumb', draggable: true, dataset: { id: rec.id }, title: `${rec.name} · ${rec.w}×${rec.h}\nDrag onto the grid, or double-click to place.\nClick several photos to put them in one post.` },
@@ -1116,6 +1132,9 @@ function renderLibrary() {
     list.append(card);
   }
   $('#libCount').textContent = images.size ? `${images.size}` : '';
+  $('#btnSort').hidden = images.size < 2;
+  $('#btnSort').textContent = SORTS[state.sort] || 'Sort by date';
+  $('#btnSort').title = state.sort ? `Sorted by the date taken. Click for ${state.sort === 'old' ? 'newest' : 'oldest'} first.` : 'Sort by the date the photos were taken';
   $('#libEmpty').hidden = images.size > 0;
   $('#btnPlaceAll').hidden = !unused;
   $('#btnPlaceAll').textContent = `Place ${unused} unused photo${unused > 1 ? 's' : ''}`;
@@ -1956,7 +1975,7 @@ async function postRun(all) {
 // ---------- persistence ----------
 const savedPhoto = ({ imageId, z, cx, cy, frame }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined });
 function serialize() {
-  return { format: state.format, bg: state.bg, sharpen: state.sharpen, showOrder: state.showOrder, posted: { ...state.posted }, links: { ...state.links },
+  return { format: state.format, bg: state.bg, sharpen: state.sharpen, showOrder: state.showOrder, sort: state.sort, posted: { ...state.posted }, links: { ...state.links },
     items: state.items.map(it => ({ id: it.id, row: it.row, col: it.col, w: it.w, h: it.h, caption: it.caption || '', ...savedPhoto(it), slides: it.slides ? it.slides.map(savedPhoto) : undefined })) };
 }
 function cleanFrame(f) {
@@ -1974,6 +1993,7 @@ function applyState(p) {
   state.bg = /^#[0-9a-f]{6}$/i.test(p.bg) ? p.bg : '#ffffff';
   state.sharpen = Object.hasOwn(SHARPEN, p.sharpen) ? p.sharpen : 'std';
   state.showOrder = p.showOrder !== false;
+  state.sort = Object.hasOwn(SORTS, p.sort) ? p.sort : '';
   state.items = []; state.selected = null;
   const photo = raw => ({ imageId: String(raw.imageId), z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: cleanFrame(raw.frame) || undefined });
   for (const raw of Array.isArray(p.items) ? p.items : []) {
@@ -2083,8 +2103,13 @@ function bindUI() {
   $('#showOrder').addEventListener('change', e => { state.showOrder = e.target.checked; changed(); });
   $('#btnAdd').addEventListener('click', () => { pick = { mode: 'library' }; $('#filePick').click(); });
   $('#btnZip').addEventListener('click', exportZip);
+  $('#btnSort').addEventListener('click', () => {
+    state.sort = state.sort === 'old' ? 'new' : 'old'; changed();
+    const bare = [...images.values()].filter(rec => !takenAt(rec)).length;
+    if (bare) toast(`${bare} photo${bare > 1 ? 's carry' : ' carries'} no date, so ${bare > 1 ? 'they are' : 'it is'} at the end.`);
+  });
   $('#btnPlaceAll').addEventListener('click', () => {
-    placeMany([...images.keys()].filter(id => !timesUsed(id)), 0, false);
+    placeMany(listedPhotos().map(rec => rec.id).filter(id => !timesUsed(id)), 0, false);
   });
   $('#btnRowTop').addEventListener('click', () => { state.items.forEach(it => { it.row++; }); changed(); });
   $('#btnCompact').addEventListener('click', () => {
