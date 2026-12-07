@@ -721,21 +721,20 @@ async function readExif(blob) {
   } catch (e) { /* unreadable details are simply left out */ }
   return out;
 }
-// ---------- place names for photo GPS ----------
+// ---------- town names for photo GPS ----------
 // A photo's GPS is only a pair of coordinates, and Instagram finds a location by its name. So the coordinates of every photo that
 // has them are sent to OpenStreetMap's public lookup (Nominatim), one a second as its rules ask, and the names are kept.
+// Only the town or city is asked for (with its province), never a street or a spot in it; Joey types anything more specific by hand.
 const gpsKey = g => `${g.lat.toFixed(4)},${g.lon.toFixed(4)}`;
-// kinds of place whose own name is worth posting; a street, housing area or village gives only the town, so a photo taken at home does not name the street
-const PLACE_KINDS = new Set(['tourism', 'leisure', 'amenity', 'natural', 'historic', 'shop', 'aeroway', 'railway', 'waterway', 'man_made', 'office', 'sport']);
+const PLACE_V = 2;                      // names kept from version 1 could name a spot, so they are looked up again
 async function lookUpPlace(g) {
-  const q = new URLSearchParams({ format: 'jsonv2', lat: g.lat.toFixed(5), lon: g.lon.toFixed(5), zoom: '18', addressdetails: '1', 'accept-language': 'en' });
+  const q = new URLSearchParams({ format: 'jsonv2', lat: g.lat.toFixed(5), lon: g.lon.toFixed(5), zoom: '10', addressdetails: '1', 'accept-language': 'en' });
   const res = await fetch('https://nominatim.openstreetmap.org/reverse?' + q, { credentials: 'omit' });
   if (!res.ok) throw new Error('lookup ' + res.status);
   const d = await res.json(), a = (d && d.address) || {};
-  const town = a.city || a.town || a.municipality || a.village || a.suburb || a.county || '';
+  const town = a.city || a.town || a.municipality || a.county || a.village || a.suburb || '';
   const area = [town, a.state || a.province || a.region || ''].filter(Boolean).join(', ') || a.country || '';
-  const name = d && d.name && PLACE_KINDS.has(d.category) ? String(d.name) : '';
-  return { name: name.slice(0, 100), area: String(area).slice(0, 100) };
+  return { area: String(area).slice(0, 100), v: PLACE_V };
 }
 const placesFound = debounce(() => { if (!busyCount) renderAll(); }, 400);
 async function findPlaces() {            // photos on the grid first, then the rest of the list
@@ -755,13 +754,13 @@ async function findPlaces() {            // photos on the grid first, then the r
     }
   } finally { placeBusy = false; }
 }
-// Where a post was: the place typed for it, or else the name found for the GPS of its first photo that has some. null: no location.
+// Where a post was: the place typed for it, or else the town found for the GPS of its first photo that has some. null: no location.
 function postPlace(post) {
   if (typeof post.place === 'string') return post.place.trim() ? { name: post.place.trim(), area: '', own: true } : null;
   const rec = photosOf(post).map(p => images.get(p.imageId)).find(r => r && r.exif.gps);
   if (!rec) return null;
   const g = rec.exif.gps, key = gpsKey(g), hit = places[key];
-  return { name: hit ? hit.name || hit.area : '', area: hit ? hit.area : '', lat: +g.lat.toFixed(4), lon: +g.lon.toFixed(4),
+  return { name: hit ? hit.area : '', area: hit ? hit.area : '', lat: +g.lat.toFixed(4), lon: +g.lon.toFixed(4),
     waiting: !hit && !placeFailed.has(key), failed: !hit && placeFailed.has(key) };
 }
 const hasGps = post => photosOf(post).some(p => images.get(p.imageId).exif.gps);
@@ -1266,7 +1265,7 @@ function helpEl() {
       el('li', { text: 'Instagram shows the newest post top-left, so the bottom-right tile is posted first. The numbers on the grid show the order.' }),
       el('li', { text: 'A photo that fills one post can carry a frame with its camera details. Select it and pick a style under “Frame with photo details”. The border can be white, black, or a blurred copy of the photo.' }),
       el('li', { text: 'Post in multiples of 3 to keep the rows already on your profile lined up.' }),
-      el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its place name from OpenStreetMap, so its coordinates are sent there to look the name up.' }),
+      el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its town or city as the location, from OpenStreetMap, so its coordinates are sent there to look the town up. Type a place to be more specific.' }),
       el('li', { text: 'Pinned posts and Reels take up grid tiles too — unpin while a split picture is at the top of your profile.' })));
 }
 
@@ -1347,16 +1346,16 @@ function renderEditor(pane) {
     'Each one gets an invite; once they accept, the post shows on their profile too.' + (count > 1 ? ' Used on every piece of this photo.' : ''));
   const where = postPlace(post), gps = hasGps(post);
   const placeIn = el('input', { type: 'text', maxLength: 100, value: where ? where.name : '', 'aria-label': 'Location', autocomplete: 'off',
-    placeholder: where && where.waiting ? 'Looking up the place…' : 'Optional. The place, as Instagram lists it' });
+    placeholder: where && where.waiting ? 'Looking up the town…' : 'Optional. The place, as Instagram lists it' });
   placeIn.addEventListener('input', () => { post.place = placeIn.value; save(); });
   const useGps = el('button', { class: 'linkBtn', text: 'Use the photo’s GPS', onclick: () => { delete post.place; changed(); } });
   const placeNote = typeof post.place === 'string'
     ? (gps ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, post.place.trim() ? 'Typed by you. ' : 'No location. ', useGps) : null)
     : !where ? null
-    : el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: where.waiting ? 'This photo carries GPS; its place name is being looked up on OpenStreetMap.'
-      : where.failed ? 'The place name for this photo’s GPS could not be looked up (offline?). It is tried again the next time the planner opens; you can type one meanwhile.'
-      : !where.name ? 'OpenStreetMap lists nothing at this photo’s GPS. Type a place if you want one.'
-      : `Found from the photo’s GPS on OpenStreetMap${where.area && where.area !== where.name ? ` · ${where.area}` : ''}. Change it if Instagram names it differently, or clear it to post without a location.` });
+    : el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: where.waiting ? 'This photo carries GPS; its town is being looked up on OpenStreetMap.'
+      : where.failed ? 'The town for this photo’s GPS could not be looked up (offline?). It is tried again the next time the planner opens; you can type a place meanwhile.'
+      : !where.name ? 'OpenStreetMap lists no town at this photo’s GPS. Type a place if you want one.'
+      : 'The town or city from the photo’s GPS (OpenStreetMap). Type over it for a more specific place, or clear it to post without a location.' });
   const placeGroup = el('div', { class: 'group' }, el('label', null, el('span', { text: 'Location' })), placeIn, placeNote);
 
   // the photos in this post, in swipe order
@@ -2204,7 +2203,7 @@ async function restore() {
   }
   const kept = await idbReq(idbStore('kv', 'readonly').get('places'));
   for (const [k, v] of Object.entries(kept && typeof kept === 'object' ? kept : {}))
-    if (/^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(k) && v && typeof v === 'object') places[k] = { name: String(v.name || '').slice(0, 100), area: String(v.area || '').slice(0, 100) };
+    if (/^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(k) && v && typeof v === 'object' && v.v === PLACE_V) places[k] = { area: String(v.area || '').slice(0, 100), v: PLACE_V };
   applyState(await idbReq(idbStore('kv', 'readonly').get('project')));
 }
 function clearEverything() {
