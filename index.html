@@ -190,6 +190,21 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 .strip button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .strip .no{position:absolute;left:2px;top:2px;min-width:16px;padding:0 4px;border-radius:8px;background:rgba(0,0,0,.64);color:#fff;font:600 10px/16px system-ui,sans-serif;text-align:center;pointer-events:none}
 .group.drop{outline:2px dashed var(--accent);outline-offset:5px;border-radius:4px}
+.tagRow{margin-bottom:8px}
+.tagWho{display:flex;gap:10px;align-items:baseline;font-size:13px;margin-bottom:4px}
+.tagNums{display:flex;flex-wrap:wrap;gap:4px}
+.tagNums button{min-width:30px;padding:3px 0;font-size:12px}
+.tagNums button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
+.nameChips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.nameChip{font-size:12px;padding:2px 9px;border-radius:12px}
+.checks.one{grid-template-columns:1fr;margin:6px 0}
+.planBox{border:1px solid var(--line);border-radius:10px;padding:12px;margin-bottom:14px;display:grid;gap:8px}
+.planBox h3{font-size:13.5px;margin:0}
+.peopleBox{margin-bottom:14px;font-size:13px}
+.peopleBox summary{cursor:pointer;color:var(--muted)}
+.personRow{display:flex;gap:10px;align-items:baseline;flex-wrap:wrap;padding:5px 0;border-bottom:1px solid var(--line)}
+.personRow input{flex:1;min-width:120px}
+.skipRow{display:flex;gap:6px;align-items:center;margin:0 0 6px}
 
 #toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);background:#222;color:#fff;padding:9px 14px;border-radius:9px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:50;max-width:min(92vw,520px);text-align:center}
 #toast.show{opacity:1;transform:translate(-50%,0)}
@@ -306,7 +321,8 @@ const FUJI_FILM = { 0x0: 'Provia', 0x100: 'Studio Portrait', 0x110: 'Studio Port
 const FUJI_MONO = { 0x300: 'Monochrome', 0x301: 'Monochrome + R', 0x302: 'Monochrome + Ye', 0x303: 'Monochrome + G', 0x310: 'Sepia', 0x500: 'Acros', 0x501: 'Acros + R', 0x502: 'Acros + Ye', 0x503: 'Acros + G' };
 
 // ---------- state ----------
-const state = { format: '4x5', bg: '#ffffff', sharpen: 'std', showOrder: true, sort: '', rows: 4, items: [], posted: {}, links: {}, selected: null };
+const state = { format: '4x5', bg: '#ffffff', sharpen: 'std', showOrder: true, sort: '', rows: 4, items: [], posted: {}, links: {}, selected: null,
+  postDefaults: { fb: false, noComments: false, hideLikes: false }, defaultPlace: '', skipPosted: true };
 let server = null;                      // status from server.py; stays null when the page is opened as a plain file
 const inProgram = !!(window.chrome && window.chrome.webview);   // running inside Grid Planner.exe, which has no posting server
 const isMac = /^mac/i.test((navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || '');
@@ -447,7 +463,7 @@ function lift(id, not, frame) {
   if (!at) return { imageId: id, z: 1, cx: 0.5, cy: 0.5, frame, caption: '' };
   const { post, photo } = at, rest = photosOf(post).filter(p => p !== photo), alone = !rest.length;
   const out = { imageId: id, z: photo.z, cx: photo.cx, cy: photo.cy, frame: photo.frame, tags: photo.tags,
-    caption: alone ? post.caption : '', collab: alone ? post.collab : undefined, place: alone ? post.place : undefined };
+    caption: alone ? post.caption : '', collab: alone ? post.collab : undefined, place: alone ? post.place : undefined, opts: alone ? post.opts : undefined };
   if (rest.length) setPhotos(post, rest); else removeItem(post);
   return out;
 }
@@ -457,6 +473,7 @@ function postWords(post, list) {
   const collab = [...new Set(list.flatMap(p => p.collab || []))].slice(0, MAXNAMES);
   post.caption = oneCaption(list); post.collab = collab.length ? collab : undefined;
   post.place = list.map(p => p.place).find(v => typeof v === 'string');
+  post.opts = list.map(p => p.opts).find(Boolean);
 }
 function addToPost(post, ids) {
   const have = photosOf(post), here = new Set(have.map(p => p.imageId));
@@ -754,12 +771,15 @@ async function findPlaces() {            // photos on the grid first, then the r
     }
   } finally { placeBusy = false; }
 }
-// Where a post was: the place typed for it, or else the town found for the GPS of its first photo that has some. null: no location.
+// Where a post was: the place typed for it, or else the town found for the GPS of its first photo that has some, or else
+// the plan's location for posts without GPS (Posting order tab). null: no location.
 function postPlace(post) {
   if (typeof post.place === 'string') return post.place.trim() ? { name: post.place.trim(), area: '', own: true } : null;
+  const plan = state.defaultPlace.trim() ? { name: state.defaultPlace.trim(), area: '', plan: true } : null;
   const rec = photosOf(post).map(p => images.get(p.imageId)).find(r => r && r.exif.gps);
-  if (!rec) return null;
+  if (!rec) return plan;
   const g = rec.exif.gps, key = gpsKey(g), hit = places[key];
+  if (hit && !hit.area && plan) return plan;
   return { name: hit ? hit.area : '', area: hit ? hit.area : '', lat: +g.lat.toFixed(4), lon: +g.lon.toFixed(4),
     waiting: !hit && !placeFailed.has(key), failed: !hit && placeFailed.has(key) };
 }
@@ -777,12 +797,48 @@ function readNames(text) {
   return { ok: ok.slice(0, MAXNAMES), bad };
 }
 const atNames = list => (list || []).map(n => '@' + n).join(' ');
-function postExtras(post) {               // tags, collaborators and location as short lines
-  const out = [], where = postPlace(post), tagged = [...new Set(photosOf(post).flatMap(p => p.tags || []))];
+// Usernames used before, newest first (kept on this computer, across plans), offered as one-click suggestions.
+const knownNames = [];
+const saveNames = debounce(() => { if (db) idbReq(idbStore('kv', 'readwrite').put([...knownNames], 'names')).catch(dbFail); }, 500);
+function noteName(u) { const i = knownNames.indexOf(u); if (i >= 0) knownNames.splice(i, 1); knownNames.unshift(u); knownNames.length = Math.min(knownNames.length, 60); saveNames(); }
+const planNames = () => [...new Set(state.items.flatMap(it => [...photosOf(it).flatMap(p => p.tags || []), ...(it.collab || [])]))];
+const profileLink = (u, text = 'check ↗') => el('a', { href: `https://www.instagram.com/${encodeURIComponent(u)}/`, target: '_blank', rel: 'noopener noreferrer', text,
+  title: `Open @${u} on Instagram, to make sure it is the right person` });
+function renameName(from, to) {           // fixes a username everywhere in the plan
+  if (from === to) return;
+  for (const it of state.items) {
+    for (const p of photosOf(it)) if (p.tags && p.tags.includes(from)) p.tags = [...new Set(p.tags.map(x => x === from ? to : x))];
+    if (it.collab && it.collab.includes(from)) it.collab = [...new Set(it.collab.map(x => x === from ? to : x))];
+  }
+  const i = knownNames.indexOf(from); if (i >= 0) knownNames.splice(i, 1);
+  noteName(to); changed(); toast(`@${from} is now @${to} everywhere in the plan.`);
+}
+// Settings Instagram offers on its last screen. The plan has its own; a post can differ (post.opts holds only the differences).
+const OPTS = [['fb', 'Share to Facebook'], ['noComments', 'Turn off commenting'], ['hideLikes', 'Hide like and view counts']];
+const postOpts = post => Object.fromEntries(OPTS.map(([k]) => [k, post.opts && typeof post.opts[k] === 'boolean' ? post.opts[k] : !!state.postDefaults[k]]));
+const optsOn = post => { const o = postOpts(post); return OPTS.filter(([k]) => o[k]).map(([, label]) => label); };
+function postExtras(post) {               // tags, collaborators, location and options as short lines
+  const out = [], where = postPlace(post), tagged = [...new Set(photosOf(post).flatMap(p => p.tags || []))], on = optsOn(post);
   if (tagged.length) out.push(`Tagged: ${atNames(tagged)}`);
   if (post.collab && post.collab.length) out.push(`Collaborators: ${atNames(post.collab)}`);
   if (where && where.name) out.push(`Location: ${where.name}`);
+  if (on.length) out.push(`Options: ${on.join(', ')}`);
   return out;
+}
+// The file saved after posting through Claude: which posts went up, with their Instagram links. Ticks them here.
+function applyResults(data) {
+  const keys = new Set(tiles().map(t => t.key));
+  let ticked = 0, linked = 0, unknown = 0;
+  for (const p of Array.isArray(data.posts) ? data.posts : []) {
+    const k = p && typeof p.key === 'string' ? p.key : '';
+    if (!keys.has(k)) { unknown++; continue; }
+    if (!state.posted[k]) ticked++;
+    state.posted[k] = true;
+    if (igLink(p.url)) { state.links[k] = p.url; linked++; }
+  }
+  changed();
+  toast((ticked ? `Marked ${ticked} post${ticked > 1 ? 's' : ''} as posted.` : 'Those posts were already marked as posted.') +
+    (linked ? ` Kept ${linked} Instagram link${linked > 1 ? 's' : ''}.` : '') + (unknown ? ` ${unknown} in the file ${unknown > 1 ? 'are' : 'is'} not in this plan.` : ''));
 }
 
 // The details as they are shown: brand, model, lens, settings, film simulation, date.
@@ -1265,6 +1321,7 @@ function helpEl() {
       el('li', { text: 'Instagram shows the newest post top-left, so the bottom-right tile is posted first. The numbers on the grid show the order.' }),
       el('li', { text: 'A photo that fills one post can carry a frame with its camera details. Select it and pick a style under “Frame with photo details”. The border can be white, black, or a blurred copy of the photo.' }),
       el('li', { text: 'Post in multiples of 3 to keep the rows already on your profile lined up.' }),
+      el('li', { text: 'In a post with several photos, tag someone in many of them at once with the photo numbers under “Who is in which photo”. The Posting order tab has settings for every post (Facebook, comments, likes, a location for posts without GPS) and a list of everyone tagged, to check or rename them.' }),
       el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its town or city as the location, from OpenStreetMap, so its coordinates are sent there to look the town up. Type a place to be more specific.' }),
       el('li', { text: 'Pinned posts and Reels take up grid tiles too — unpin while a split picture is at the top of your profile.' })));
 }
@@ -1329,29 +1386,67 @@ function renderEditor(pane) {
   cap.addEventListener('input', () => { post.caption = cap.value; capCount.textContent = `${cap.value.length}/2200`; save(); });
 
   // people tagged in the photo on show; collaborators and location for the whole post. All empty unless filled in.
-  const namesGroup = (label, list, set, placeholder, note) => {
+  const namesGroup = (label, list, set, placeholder, note, showChecks = true) => {
+    const have = list || [];
     const warn = el('p', { class: 'note bad', hidden: true });
-    const input = el('input', { type: 'text', value: atNames(list), placeholder, 'aria-label': label, spellcheck: false, autocomplete: 'off' });
+    const input = el('input', { type: 'text', value: atNames(have), placeholder, 'aria-label': label, spellcheck: false, autocomplete: 'off' });
     input.addEventListener('input', () => {
       const r = readNames(input.value); set(r.ok.length ? r.ok : undefined); save();
       warn.hidden = !r.bad.length;
       warn.textContent = `${r.bad.map(w => `“${w}”`).join(', ')} ${r.bad.length > 1 ? 'are not Instagram usernames' : 'is not an Instagram username'} (letters, numbers, full stops and underscores only), so ${r.bad.length > 1 ? 'they are' : 'it is'} left out.`;
     });
+    input.addEventListener('change', () => { readNames(input.value).ok.forEach(noteName); renderAll(); });   // typed names are remembered once the box is left
+    const offer = [...new Set([...planNames(), ...knownNames])].filter(u => !have.includes(u)).slice(0, 8);
+    const add = u => { set([...have, u].slice(0, MAXNAMES)); noteName(u); changed(); };
     return el('div', { class: 'group' }, el('label', null, el('span', { text: label })), input, warn,
+      showChecks && have.length ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, 'Check: ', have.flatMap(u => [profileLink(u, '@' + u + ' ↗'), ' '])) : null,
+      offer.length && have.length < MAXNAMES ? el('div', { class: 'nameChips' }, offer.map(u => el('button', { class: 'nameChip', text: '+ @' + u, title: `Add @${u}`, onclick: () => add(u) }))) : null,
       note ? el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: note }) : null);
   };
   const tagGroup = namesGroup(many ? (at ? `People tagged in photo ${at + 1}` : 'People tagged in the cover photo') : 'People tagged', it.tags, v => { it.tags = v; },
-    'Optional. Usernames, such as @name @friend', count > 1 ? 'Tagged on every piece of this photo.' : many ? 'Each photo in the post has its own tags.' : null);
+    'Optional. Usernames, such as @name @friend', count > 1 ? 'Tagged on every piece of this photo.' : many ? 'Each photo in the post has its own tags.' : null, !many);
+  // a post with several photos: who is tagged in which photo, as photo numbers to click
+  const tagGrid = many && count === 1 ? (() => {
+    const users = [...new Set(photos.flatMap(p => p.tags || []))];
+    if (!users.length) return null;
+    const setTag = (p, u, on) => { const t = (p.tags || []).filter(x => x !== u); p.tags = on ? [...t, u].slice(0, MAXNAMES) : t; if (!p.tags.length) p.tags = undefined; noteName(u); };
+    return el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Who is in which photo' })),
+      users.map(u => el('div', { class: 'tagRow' },
+        el('div', { class: 'tagWho' }, el('strong', { text: '@' + u }), profileLink(u),
+          el('button', { class: 'linkBtn', text: 'All', onclick: () => { photos.forEach(p => setTag(p, u, true)); changed(); } }),
+          el('button', { class: 'linkBtn', text: 'None', onclick: () => { photos.forEach(p => setTag(p, u, false)); changed(); } })),
+        el('div', { class: 'tagNums' }, photos.map((p, n) => {
+          const on = (p.tags || []).includes(u);
+          return el('button', { text: n + 1, 'aria-pressed': String(on), title: `${on ? 'Untag' : 'Tag'} @${u} in photo ${n + 1}`, onclick: () => { setTag(p, u, !on); changed(); } });
+        })))),
+      el('p', { class: 'muted small', style: { margin: '2px 0 0' }, text: 'Click a photo number to tag or untag that person there. Add someone new in the box above.' }));
+  })() : null;
   const collabGroup = namesGroup('Collaborators', post.collab, v => { post.collab = v; }, 'Optional. Usernames to invite, such as @name',
     'Each one gets an invite; once they accept, the post shows on their profile too.' + (count > 1 ? ' Used on every piece of this photo.' : ''));
+  const opts = postOpts(post), ownOpts = !!(post.opts && Object.keys(post.opts).length);
+  const optsGroup = el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Posting options' })),
+    el('div', { class: 'checks one' }, OPTS.map(([k, label]) => {
+      const cb = el('input', { type: 'checkbox', checked: opts[k] });
+      cb.addEventListener('change', () => {
+        const o = { ...(post.opts || {}) };
+        if (cb.checked === !!state.postDefaults[k]) delete o[k]; else o[k] = cb.checked;
+        post.opts = Object.keys(o).length ? o : undefined; changed();
+      });
+      return el('label', null, cb, label);
+    })),
+    el('p', { class: 'muted small', style: { margin: '0' } }, ownOpts ? 'This post differs from the plan’s settings. ' : 'The plan’s settings, from the Posting order tab. ',
+      ownOpts ? el('button', { class: 'linkBtn', text: 'Use the plan’s', onclick: () => { delete post.opts; changed(); } }) : null,
+      count > 1 ? ' Used on every piece of this photo.' : ''));
   const where = postPlace(post), gps = hasGps(post);
   const placeIn = el('input', { type: 'text', maxLength: 100, value: where ? where.name : '', 'aria-label': 'Location', autocomplete: 'off',
     placeholder: where && where.waiting ? 'Looking up the town…' : 'Optional. The place, as Instagram lists it' });
   placeIn.addEventListener('input', () => { post.place = placeIn.value; save(); });
-  const useGps = el('button', { class: 'linkBtn', text: 'Use the photo’s GPS', onclick: () => { delete post.place; changed(); } });
+  const fallback = gps || !!state.defaultPlace.trim();
+  const useGps = el('button', { class: 'linkBtn', text: gps ? 'Use the photo’s GPS' : 'Use the plan’s location', onclick: () => { delete post.place; changed(); } });
   const placeNote = typeof post.place === 'string'
-    ? (gps ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, post.place.trim() ? 'Typed by you. ' : 'No location. ', useGps) : null)
+    ? (fallback ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, post.place.trim() ? 'Typed by you. ' : 'No location. ', useGps) : null)
     : !where ? null
+    : where.plan ? el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: 'The plan’s location for posts without GPS (Posting order tab). Type over it for this post, or clear it to post without a location.' })
     : el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: where.waiting ? 'This photo carries GPS; its town is being looked up on OpenStreetMap.'
       : where.failed ? 'The town for this photo’s GPS could not be looked up (offline?). It is tried again the next time the planner opens; you can type a place meanwhile.'
       : !where.name ? 'OpenStreetMap lists no town at this photo’s GPS. Type a place if you want one.'
@@ -1465,7 +1560,7 @@ function renderEditor(pane) {
       seg('Rows', MAXH, it.h, h => setSpan(it, it.w, h))),
     frameGroup,
     el('div', { class: 'group' }, el('label', null, el('span', { text: 'Caption' }), capCount), cap),
-    tagGroup, collabGroup, placeGroup,
+    tagGroup, tagGrid, collabGroup, placeGroup, optsGroup,
     el('div', { class: 'group btnRow' },
       el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: post.id, n: at }; $('#filePick').click(); } }),
       el('button', { class: 'danger', text: many ? 'Remove whole post' : 'Remove from grid', onclick: () => takeOff(post) })),
@@ -1535,6 +1630,47 @@ function handCard(order) {
   return box;
 }
 
+// Settings for every post: Instagram's options, and a location for posts whose photos carry no GPS.
+function planBox() {
+  const d = state.postDefaults;
+  const place = el('input', { type: 'text', maxLength: 100, value: state.defaultPlace, 'aria-label': 'Location for posts without GPS', autocomplete: 'off', placeholder: 'Optional. A town or place, as Instagram lists it' });
+  place.addEventListener('input', () => { state.defaultPlace = place.value; save(); });
+  place.addEventListener('change', () => renderAll());
+  return el('div', { class: 'planBox' }, el('h3', { text: 'For every post' }),
+    el('div', { class: 'checks one' }, OPTS.map(([k, label]) => {
+      const cb = el('input', { type: 'checkbox', checked: !!d[k] });
+      cb.addEventListener('change', () => { d[k] = cb.checked; changed(); });
+      return el('label', null, cb, label);
+    })),
+    el('label', { class: 'small muted', text: 'Location for posts without GPS' }), place,
+    el('p', { class: 'muted small', style: { margin: '0' }, text: 'A post can differ: select it and change it on the Edit photo tab.' }));
+}
+// Everyone tagged or invited in this plan: how often, a link to check the profile, and a way to fix a username everywhere.
+let peopleOpen = false;
+function peopleBox() {
+  const use = new Map(), bump = (u, k) => { const m = use.get(u) || { photos: 0, posts: 0 }; m[k]++; use.set(u, m); };
+  for (const it of state.items) { for (const p of photosOf(it)) for (const u of p.tags || []) bump(u, 'photos'); for (const u of it.collab || []) bump(u, 'posts'); }
+  if (!use.size) return null;
+  const d = el('details', { class: 'peopleBox', open: peopleOpen }, el('summary', { text: `People in this plan (${use.size})` }));
+  d.addEventListener('toggle', () => { peopleOpen = d.open; });
+  for (const [u, m] of [...use].sort((a, b) => a[0].localeCompare(b[0]))) {
+    const row = el('div', { class: 'personRow' });
+    const startRename = () => {
+      const inp = el('input', { type: 'text', value: '@' + u, 'aria-label': `New username for @${u}`, spellcheck: false, autocomplete: 'off' });
+      const ok = () => { const r = readNames(inp.value); if (r.ok.length !== 1 || r.bad.length) { toast('Type one Instagram username.'); return; } renameName(u, r.ok[0]); };
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') ok(); if (e.key === 'Escape') renderAll(); });
+      row.replaceChildren(inp, el('button', { text: 'Rename', onclick: ok }), el('button', { text: 'Cancel', onclick: () => renderAll() }));
+      inp.focus(); inp.select();
+    };
+    row.append(el('strong', { text: '@' + u }),
+      el('span', { class: 'muted small', text: [m.photos ? `tagged in ${m.photos} photo${m.photos > 1 ? 's' : ''}` : '', m.posts ? `collaborator on ${m.posts} post${m.posts > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ') }),
+      profileLink(u), el('button', { class: 'linkBtn', text: 'Rename', onclick: startRename }));
+    d.append(row);
+  }
+  d.append(el('p', { class: 'muted small', text: 'Check opens the profile on Instagram, so you can make sure it is the right person. Rename fixes a username everywhere in the plan.' }));
+  return d;
+}
+
 let autoOpen = false;                   // "Post automatically" unfolded by hand
 function autoDetails(order) {
   const d = el('details', { class: 'autoBox', open: autoOpen }, el('summary', { text: 'Post automatically (professional accounts only)' }), postPanel(order));
@@ -1553,11 +1689,17 @@ function renderPosting(pane) {
     return;
   }
   const done = order.filter(t => state.posted[t.key]).length;
-  pane.append(
+  const skip = el('input', { type: 'checkbox', checked: state.skipPosted });
+  skip.addEventListener('change', () => { state.skipPosted = skip.checked; save(); });
+  pane.append(...[
     el('div', { class: 'postHead' },
       el('div', null, el('h2', { text: `${order.length} post${order.length > 1 ? 's' : ''}` }), el('p', { class: 'muted', text: `${F.W}×${F.H} JPEG · ${done} posted` })),
       el('button', { text: 'Download all', disabled: run.active, onclick: exportZip })),
-    el('p', { class: 'muted note', text: 'Posts go up one at a time, starting with #1. The last one posted ends up top-left.' + (auto ? ' Tiles posted from here are ticked off for you; tick by hand if you post in the Instagram app.' : '') }));
+    el('p', { class: 'muted note', text: 'Posts go up one at a time, starting with #1. The last one posted ends up top-left.' + (auto ? ' Tiles posted from here are ticked off for you; tick by hand if you post in the Instagram app.' : '') }),
+    done ? el('label', { class: 'small skipRow' }, skip, 'Leave out posts already marked as posted when downloading') : null,
+    el('p', { class: 'small', style: { margin: '0 0 12px' } }, el('button', { class: 'linkBtn', text: 'Import posting results…', onclick: () => $('#projPick').click(),
+      title: 'Open the posting-results file saved after Claude posts for you: it ticks those posts and keeps their Instagram links.' })),
+    planBox(), peopleBox()].filter(Boolean));
   if (!auto) pane.append(handCard(order));
   const list = el('div', { class: 'postList' });
   order.forEach((t, idx) => {
@@ -1898,15 +2040,16 @@ function orderText(order) {
     ...(order.some(t => t.item.slides) ? ['Files with "slide" in the name go up together: choose them all at once, in order, for one post.'] : []),
     ''];
   order.forEach((t, i) => {
-    const parts = t.item.w * t.item.h, rec = images.get(t.item.imageId);
+    const parts = t.item.w * t.item.h, rec = images.get(t.item.imageId), n = t.n || i + 1;
     if (t.item.slides) {
-      const files = tileFiles(t, i + 1);
-      lines.push(`${pad(i + 1)}.  One post with ${files.length} photos (row ${t.r + 1}, column ${t.c + 1}):`, ...files.map(f => `       ${f.name}    ${images.get(f.tile.item.imageId).name}`));
-    } else lines.push(`${pad(i + 1)}.  ${tileName(t, i + 1)}    ${rec.name}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
+      const files = tileFiles(t, n);
+      lines.push(`${pad(n)}.  One post with ${files.length} photos (row ${t.r + 1}, column ${t.c + 1}):`, ...files.map(f => `       ${f.name}    ${images.get(f.tile.item.imageId).name}`));
+    } else lines.push(`${pad(n)}.  ${tileName(t, n)}    ${rec.name}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
     const photos = photosOf(t.item), where = postPlace(t.item), extra = [];
     photos.forEach((p, k) => { if (p.tags && p.tags.length) extra.push(`Tag${photos.length > 1 ? ` on slide ${k + 1}` : ''}: ${atNames(p.tags)}`); });
     if (t.item.collab && t.item.collab.length) extra.push(`Collaborators: ${atNames(t.item.collab)}`);
     if (where && where.name) extra.push(`Location: ${where.name}${where.area && where.area !== where.name ? ` (${where.area})` : ''}`);
+    const on = optsOn(t.item); if (on.length) extra.push(`Options: ${on.join(', ')}`);
     lines.push(...extra.map(l => '       ' + l));
     if (t.item.caption) lines.push(...t.item.caption.split(/\r?\n/).map(l => '       ' + l));
     if (extra.length || t.item.caption) lines.push('');
@@ -1922,25 +2065,28 @@ function planJson(order) {
     app: 'grid-planner', kind: 'posting-plan', version: 1, made: today(),
     size: { w: F.W, h: F.H }, crop: { '4x5': '4:5', '3x4': '3:4', '1x1': '1:1' }[state.format],
     posts: order.map((t, i) => {
-      const parts = t.item.w * t.item.h, where = postPlace(t.item);
+      const parts = t.item.w * t.item.h, where = postPlace(t.item), n = t.n || i + 1, o = postOpts(t.item);
       return {
-        n: i + 1, row: t.r + 1, col: t.c + 1,
+        n, key: t.key, row: t.r + 1, col: t.c + 1,
         piece: parts > 1 ? { n: t.j * t.item.w + t.i + 1, of: parts } : undefined,
-        photos: tileFiles(t, i + 1).map(f => ({ file: f.name, source: images.get(f.tile.item.imageId).name, tags: f.tile.item.tags || [] })),
+        photos: tileFiles(t, n).map(f => ({ file: f.name, source: images.get(f.tile.item.imageId).name, tags: f.tile.item.tags || [] })),
         caption: t.item.caption || '',
         collaborators: t.item.collab || [],
-        location: where && where.name ? { name: where.name, area: where.area || '', from: where.own ? 'typed' : 'gps', lat: where.lat, lon: where.lon } : null,
+        location: where && where.name ? { name: where.name, area: where.area || '', from: where.own ? 'typed' : where.plan ? 'plan' : 'gps', lat: where.lat, lon: where.lon } : null,
+        options: { shareToFacebook: o.fb, commentsOff: o.noComments, hideLikeCounts: o.hideLikes },
         posted: !!state.posted[t.key],
       };
     }),
   }, null, 2) + '\n';
 }
 async function exportZip() {
-  const order = postingOrder(); if (!order.length || run.active) return;
+  const every = postingOrder().map((t, i) => ({ ...t, n: i + 1 })); if (!every.length || run.active) return;
+  const order = state.skipPosted ? every.filter(t => !state.posted[t.key]) : every, left = every.length - order.length;
+  if (!order.length) { toast('Every post is marked as posted, so there is nothing new to save. Untick “Leave out posts already marked as posted” on the Posting order tab to save them all again.'); return; }
   const btn = $('#btnZip'), label = btn.textContent; btn.disabled = true;
   try {
     await withBusy('Rendering tiles…', async () => {
-      const cache = new Map(), files = [], all = order.flatMap((t, i) => tileFiles(t, i + 1));
+      const cache = new Map(), files = [], all = order.flatMap(t => tileFiles(t, t.n));
       for (let i = 0; i < all.length; i++) {
         btn.textContent = `Rendering ${i + 1}/${all.length}…`;
         files.push({ name: all[i].name, blob: await renderTileBlob(all[i].tile, cache) });
@@ -1949,7 +2095,7 @@ async function exportZip() {
       files.push({ name: 'posting-plan.json', blob: new Blob([planJson(order)], { type: 'application/json' }) });
       download(await makeZip(files), `instagram-grid_${today()}.zip`);
     });
-    toast(`Saved ${order.length} post${order.length > 1 ? 's' : ''}. Put them up starting with post-01.`);
+    toast(`Saved ${order.length} post${order.length > 1 ? 's' : ''}.` + (left ? ` ${left} already posted ${left > 1 ? 'were' : 'was'} left out; the rest keep their numbers.` : ' Put them up starting with post-01.'));
   } catch (e) { console.error(e); toast('Export failed — one of the photos could not be rendered.'); }
   btn.textContent = label; btn.disabled = !state.items.length;
 }
@@ -2127,10 +2273,12 @@ async function postRun(all) {
 // ---------- persistence ----------
 const savedPhoto = ({ imageId, z, cx, cy, frame, tags }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined, tags: tags && tags.length ? [...tags] : undefined });
 const cleanNames = v => { const r = Array.isArray(v) ? readNames(v.map(String).join(' ')).ok : []; return r.length ? r : undefined; };
+const cleanOpts = o => { if (!o || typeof o !== 'object') return undefined; const r = {}; for (const [k] of OPTS) if (typeof o[k] === 'boolean') r[k] = o[k]; return Object.keys(r).length ? r : undefined; };
 function serialize() {
   return { format: state.format, bg: state.bg, sharpen: state.sharpen, showOrder: state.showOrder, sort: state.sort, posted: { ...state.posted }, links: { ...state.links },
+    postDefaults: { ...state.postDefaults }, defaultPlace: state.defaultPlace, skipPosted: state.skipPosted,
     items: state.items.map(it => ({ id: it.id, row: it.row, col: it.col, w: it.w, h: it.h, caption: it.caption || '',
-      collab: it.collab && it.collab.length ? [...it.collab] : undefined, place: typeof it.place === 'string' ? it.place : undefined,
+      collab: it.collab && it.collab.length ? [...it.collab] : undefined, place: typeof it.place === 'string' ? it.place : undefined, opts: cleanOpts(it.opts),
       ...savedPhoto(it), slides: it.slides ? it.slides.map(savedPhoto) : undefined })) };
 }
 function cleanFrame(f) {
@@ -2149,6 +2297,9 @@ function applyState(p) {
   state.sharpen = Object.hasOwn(SHARPEN, p.sharpen) ? p.sharpen : 'std';
   state.showOrder = p.showOrder !== false;
   state.sort = Object.hasOwn(SORTS, p.sort) ? p.sort : '';
+  state.postDefaults = Object.fromEntries(OPTS.map(([k]) => [k, !!(p.postDefaults && p.postDefaults[k] === true)]));
+  state.defaultPlace = typeof p.defaultPlace === 'string' ? p.defaultPlace.slice(0, 100) : '';
+  state.skipPosted = p.skipPosted !== false;
   state.items = []; state.selected = null;
   const photo = raw => ({ imageId: String(raw.imageId), z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: cleanFrame(raw.frame) || undefined, tags: cleanNames(raw.tags) });
   for (const raw of Array.isArray(p.items) ? p.items : []) {
@@ -2156,7 +2307,7 @@ function applyState(p) {
     if (!list.length) continue;
     const w = int(raw.w, 1, COLS, 1), h = int(raw.h, 1, MAXH, 1);
     const it = { id: String(raw.id || uid()), w, h, col: int(raw.col, 0, COLS - w, 0), row: int(raw.row, 0, 500, 0), caption: String(raw.caption || '').slice(0, 2200),
-      collab: cleanNames(raw.collab), place: typeof raw.place === 'string' ? raw.place.slice(0, 100) : undefined, ...list[0] };
+      collab: cleanNames(raw.collab), place: typeof raw.place === 'string' ? raw.place.slice(0, 100) : undefined, opts: cleanOpts(raw.opts), ...list[0] };
     if (list.length > 1 && oneTile(it)) it.slides = list.slice(1).map(q => ({ id: uid(), w: 1, h: 1, ...q }));
     if (overlapping(it.row, it.col, w, h, it.id).length) continue;
     photosOf(it).forEach(clampItem); state.items.push(it);
@@ -2201,6 +2352,8 @@ async function restore() {
   for (const r of saved) {
     try { await addImage(r.blob, r.name, r.id, r.previewBlob, r.added); } catch (e) { /* skip unreadable */ }
   }
+  const names = await idbReq(idbStore('kv', 'readonly').get('names'));
+  if (Array.isArray(names)) knownNames.push(...names.filter(x => typeof x === 'string' && /^[a-z0-9._]{1,30}$/.test(x)).slice(0, 60));
   const kept = await idbReq(idbStore('kv', 'readonly').get('places'));
   for (const [k, v] of Object.entries(kept && typeof kept === 'object' ? kept : {}))
     if (/^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(k) && v && typeof v === 'object' && v.v === PLACE_V) places[k] = { area: String(v.area || '').slice(0, 100), v: PLACE_V };
@@ -2228,6 +2381,7 @@ async function saveProjectFile() {
 async function openProjectFile(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
+  if (data && data.app === 'grid-planner' && data.kind === 'posting-results') { applyResults(data); return; }
   if (!data || data.app !== 'grid-planner' || !Array.isArray(data.images)) { toast('That file is not a Grid Planner project.'); return; }
   if (images.size && !confirm('Opening this project replaces what is on screen now. Continue?')) return;
   let readable = !data.images.length;
@@ -2333,7 +2487,7 @@ async function init() {
   syncControls(); renderAll(); findPlaces();
   await refreshServer(true); renderAll();
 }
-window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, get server() { return server; } };
+window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, postOpts, applyResults, knownNames, renameName, exportZip, get server() { return server; } };
 init();
 })();
 </script>
