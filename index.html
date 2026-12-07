@@ -320,6 +320,9 @@ const images = new Map();   // id -> {id,name,blob,previewBlob,w,h,url,fullUrl,f
 const chosen = new Set();               // photos clicked in the list, in the order they were clicked
 let shown = { post: null, n: 0 };       // which photo of a post with several the editor is showing
 let tab = 'edit', views = [], metrics = { dw: 100, dh: 133 }, pick = null, db = null;
+const places = {};                      // place names found for photo GPS: "lat,lon" (4 decimals, about 11 m) -> { name, area }
+const placeFailed = new Set();          // lookups that failed this session; they are tried again the next time the planner opens
+let placeBusy = false;
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -422,7 +425,7 @@ const oneTile = it => it.w === 1 && it.h === 1;
 const timesUsed = id => state.items.reduce((n, it) => n + photosOf(it).filter(p => p.imageId === id).length, 0);
 const shownIndex = post => shown.post === post.id ? clamp(shown.n, 0, photosOf(post).length - 1) : 0;
 function setPhotos(post, list) {
-  const [cover, ...rest] = list.map(({ imageId, z, cx, cy, frame }) => ({ imageId, z, cx, cy, frame }));      // copied before the cover's own values are overwritten
+  const [cover, ...rest] = list.map(({ imageId, z, cx, cy, frame, tags }) => ({ imageId, z, cx, cy, frame, tags }));      // copied before the cover's own values are overwritten
   Object.assign(post, cover);
   if (rest.length) post.slides = rest.map(p => ({ id: uid(), w: 1, h: 1, ...p })); else delete post.slides;
   photosOf(post).forEach(clampItem);
@@ -437,23 +440,31 @@ function findPhoto(id, not) {
   }
   return null;
 }
-// Takes a photo off wherever it is, with its crop and frame (and its caption if it was alone there), so that it moves instead of being doubled.
+// Takes a photo off wherever it is, with its crop, frame and tags (and its caption, collaborators and location if it was alone there),
+// so that it moves instead of being doubled.
 function lift(id, not, frame) {
   const at = findPhoto(id, not);
   if (!at) return { imageId: id, z: 1, cx: 0.5, cy: 0.5, frame, caption: '' };
-  const { post, photo } = at, rest = photosOf(post).filter(p => p !== photo);
-  const out = { imageId: id, z: photo.z, cx: photo.cx, cy: photo.cy, frame: photo.frame, caption: rest.length ? '' : post.caption };
+  const { post, photo } = at, rest = photosOf(post).filter(p => p !== photo), alone = !rest.length;
+  const out = { imageId: id, z: photo.z, cx: photo.cx, cy: photo.cy, frame: photo.frame, tags: photo.tags,
+    caption: alone ? post.caption : '', collab: alone ? post.collab : undefined, place: alone ? post.place : undefined };
   if (rest.length) setPhotos(post, rest); else removeItem(post);
   return out;
 }
 const oneCaption = list => list.map(p => p.caption).filter(Boolean).join('\n\n').slice(0, 2200);
+// When posts or photos come together, the captions are joined, every collaborator is kept, and the first location anyone typed wins.
+function postWords(post, list) {
+  const collab = [...new Set(list.flatMap(p => p.collab || []))].slice(0, MAXNAMES);
+  post.caption = oneCaption(list); post.collab = collab.length ? collab : undefined;
+  post.place = list.map(p => p.place).find(v => typeof v === 'string');
+}
 function addToPost(post, ids) {
   const have = photosOf(post), here = new Set(have.map(p => p.imageId));
   const fresh = [...new Set(ids)].filter(id => images.has(id) && !here.has(id)), take = fresh.slice(0, Math.max(0, MAXPHOTOS - have.length)), left = fresh.length - take.length;
   if (take.length) {
     const look = framed(post) ? post.frame : null;      // a photo that is new to the grid takes the post's frame
     const added = take.map(id => lift(id, post, look ? { ...look, note: '' } : undefined));
-    post.caption = oneCaption([post, ...added]);
+    postWords(post, [post, ...added]);
     setPhotos(post, [...have, ...added]);
     clearPosted(post); state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: have.length };
   }
@@ -462,7 +473,7 @@ function addToPost(post, ids) {
 }
 function joinPosts(post, other) {        // everything in the other post goes to the end of this one
   const n = photosOf(post).length;
-  post.caption = oneCaption([post, other]);
+  postWords(post, [post, other]);
   setPhotos(post, [...photosOf(post), ...photosOf(other)]);
   removeItem(other); state.selected = post.id; shown = { post: post.id, n };
 }
@@ -472,7 +483,7 @@ function makePost(ids, cell) {           // cell: where to put it; otherwise whe
   const from = ids.map(id => findPhoto(id)), there = from.find(f => f && !f.post.slides), at = cell || (there ? { r: there.post.row, c: there.post.col } : firstFree());
   const apart = ids.length === 1 && from[0] && from[0].post.slides;
   const first = lift(ids[0]), post = newItem(ids[0], at.r, at.c);
-  setPhotos(post, [first]); post.caption = first.caption;
+  setPhotos(post, [first]); postWords(post, [first]);
   if (ids.length > 1) addToPost(post, ids.slice(1));
   state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: 0 }; chosen.clear(); changed();
   if (apart) toast('Separated. That photo is now a post of its own.');
@@ -518,7 +529,7 @@ function putBack() {
 }
 function swapPhoto(it, imageId, post = it) {       // a different photo in the same place: the crop starts over, the words stay
   it.imageId = imageId; it.z = 1; it.cx = it.cy = 0.5; clearPosted(post);
-  if (it.caption || (it.frame && it.frame.note)) toast('Photo replaced. Its caption and frame line were kept — change them if they no longer fit.');
+  if (it.caption || (it.frame && it.frame.note) || (it.tags && it.tags.length)) toast('Photo replaced. What you wrote for it (caption, tags, frame line) was kept — change it if it no longer fits.');
 }
 function placeAt(imageId, idx, allowReplace) {
   let r = Math.floor(idx / COLS), c = idx % COLS;
@@ -649,11 +660,12 @@ function parseExif(dv, base, end, out) {
   const order = dv.getUint16(base), le = order === 0x4949;
   if (!le && order !== 0x4D4D) return;
   const T = tiffReader(dv, base, end, le);
-  let sub = 0, inter = 0, note = null;
+  let sub = 0, inter = 0, gpsAt = 0, note = null;
   T.ifd(T.u32(base + 4), (tag, type, count, at) => {
     if (tag === 0x010F && type === 2) out.make = T.str(at, count);
     else if (tag === 0x0110 && type === 2) out.model = T.str(at, count);
     else if (tag === 0x8769 && (type === 4 || type === 13)) sub = T.u32(at);
+    else if (tag === 0x8825 && (type === 4 || type === 13)) gpsAt = T.u32(at);
   });
   T.ifd(sub, (tag, type, count, at) => {
     if (tag === 0x829A && type === 5) out.exposure = T.rat(at);
@@ -668,6 +680,19 @@ function parseExif(dv, base, end, out) {
     else if (tag === 0x927C) note = { at, count };
   });
   T.ifd(inter, (tag, type, count, at) => { if (tag === 0x0001 && type === 2) out.interop = T.str(at, count); });
+  // GPS, written when the camera had a phone's location (or by a phone): N/S, degrees-minutes-seconds, E/W, the same
+  const G = {};
+  T.ifd(gpsAt, (tag, type, count, at) => {
+    if ((tag === 1 || tag === 3) && type === 2) G[tag] = T.str(at, count).toUpperCase();
+    else if ((tag === 2 || tag === 4) && type === 5 && count >= 3) {
+      const v = [0, 1, 2].map(k => T.rat(at + 8 * k));
+      if (v.every(Boolean)) G[tag] = v[0][0] / v[0][1] + v[1][0] / v[1][1] / 60 + v[2][0] / v[2][1] / 3600;
+    }
+  });
+  if (G[2] != null && G[4] != null) {
+    const lat = G[2] * (G[1] === 'S' ? -1 : 1), lon = G[4] * (G[3] === 'W' ? -1 : 1);
+    if (Math.abs(lat) <= 90 && Math.abs(lon) <= 180 && (lat || lon)) out.gps = { lat, lon };
+  }
   // Fujifilm keeps the film simulation in a block of its own: "FUJIFILM", then a little-endian list whose offsets count from the block's start.
   if (note && note.count > 12 && T.str(note.at, 8) === 'FUJIFILM') {
     const M = tiffReader(dv, note.at, Math.min(end, note.at + note.count), true);
@@ -696,6 +721,71 @@ async function readExif(blob) {
   } catch (e) { /* unreadable details are simply left out */ }
   return out;
 }
+// ---------- place names for photo GPS ----------
+// A photo's GPS is only a pair of coordinates, and Instagram finds a location by its name. So the coordinates of every photo that
+// has them are sent to OpenStreetMap's public lookup (Nominatim), one a second as its rules ask, and the names are kept.
+const gpsKey = g => `${g.lat.toFixed(4)},${g.lon.toFixed(4)}`;
+// kinds of place whose own name is worth posting; a street, housing area or village gives only the town, so a photo taken at home does not name the street
+const PLACE_KINDS = new Set(['tourism', 'leisure', 'amenity', 'natural', 'historic', 'shop', 'aeroway', 'railway', 'waterway', 'man_made', 'office', 'sport']);
+async function lookUpPlace(g) {
+  const q = new URLSearchParams({ format: 'jsonv2', lat: g.lat.toFixed(5), lon: g.lon.toFixed(5), zoom: '18', addressdetails: '1', 'accept-language': 'en' });
+  const res = await fetch('https://nominatim.openstreetmap.org/reverse?' + q, { credentials: 'omit' });
+  if (!res.ok) throw new Error('lookup ' + res.status);
+  const d = await res.json(), a = (d && d.address) || {};
+  const town = a.city || a.town || a.municipality || a.village || a.suburb || a.county || '';
+  const area = [town, a.state || a.province || a.region || ''].filter(Boolean).join(', ') || a.country || '';
+  const name = d && d.name && PLACE_KINDS.has(d.category) ? String(d.name) : '';
+  return { name: name.slice(0, 100), area: String(area).slice(0, 100) };
+}
+const placesFound = debounce(() => { if (!busyCount) renderAll(); }, 400);
+async function findPlaces() {            // photos on the grid first, then the rest of the list
+  if (placeBusy) return;
+  placeBusy = true;
+  try {
+    for (;;) {
+      const onGrid = new Set(state.items.flatMap(photosOf).map(p => p.imageId));
+      const todo = [...images.values()].filter(r => r.exif.gps && !places[gpsKey(r.exif.gps)] && !placeFailed.has(gpsKey(r.exif.gps)))
+        .sort((a, b) => onGrid.has(b.id) - onGrid.has(a.id));
+      if (!todo.length) break;
+      const g = todo[0].exif.gps, key = gpsKey(g);
+      try { places[key] = await lookUpPlace(g); savePlaces(); }
+      catch (e) { placeFailed.add(key); }
+      placesFound();
+      await sleep(1100);
+    }
+  } finally { placeBusy = false; }
+}
+// Where a post was: the place typed for it, or else the name found for the GPS of its first photo that has some. null: no location.
+function postPlace(post) {
+  if (typeof post.place === 'string') return post.place.trim() ? { name: post.place.trim(), area: '', own: true } : null;
+  const rec = photosOf(post).map(p => images.get(p.imageId)).find(r => r && r.exif.gps);
+  if (!rec) return null;
+  const g = rec.exif.gps, key = gpsKey(g), hit = places[key];
+  return { name: hit ? hit.name || hit.area : '', area: hit ? hit.area : '', lat: +g.lat.toFixed(4), lon: +g.lon.toFixed(4),
+    waiting: !hit && !placeFailed.has(key), failed: !hit && placeFailed.has(key) };
+}
+const hasGps = post => photosOf(post).some(p => images.get(p.imageId).exif.gps);
+
+// Instagram usernames: letters, numbers, full stops and underscores, up to 30 characters. Typed with or without the @.
+const MAXNAMES = 20;
+function readNames(text) {
+  const ok = [], bad = [];
+  for (const w of String(text).split(/[\s,;]+/)) {
+    const n = w.replace(/^@+/, '').toLowerCase();
+    if (!n) continue;
+    if (/^[a-z0-9._]{1,30}$/.test(n)) { if (!ok.includes(n)) ok.push(n); } else bad.push(w);
+  }
+  return { ok: ok.slice(0, MAXNAMES), bad };
+}
+const atNames = list => (list || []).map(n => '@' + n).join(' ');
+function postExtras(post) {               // tags, collaborators and location as short lines
+  const out = [], where = postPlace(post), tagged = [...new Set(photosOf(post).flatMap(p => p.tags || []))];
+  if (tagged.length) out.push(`Tagged: ${atNames(tagged)}`);
+  if (post.collab && post.collab.length) out.push(`Collaborators: ${atNames(post.collab)}`);
+  if (where && where.name) out.push(`Location: ${where.name}`);
+  return out;
+}
+
 // The details as they are shown: brand, model, lens, settings, film simulation, date.
 function shotInfo(rec) {
   const e = (rec && rec.exif) || {}, raw = e.model || '', up = raw.toUpperCase();
@@ -1011,6 +1101,7 @@ async function importFiles(files) {
   if (videos) msgs.push(`${videos} video${videos > 1 ? 's were' : ' was'} left out — the planner works with photos only.`);
   if (zips.length && added.length) msgs.unshift(`Added ${added.length} photo${added.length > 1 ? 's' : ''} from ${zips.length > 1 ? `${zips.length} zip files` : zips[0].name}.`);
   if (msgs.length) toast(msgs.join(' '));
+  if (added.some(r => r.exif.gps)) findPlaces();
   return added;
 }
 function removeImage(id) {
@@ -1175,6 +1266,7 @@ function helpEl() {
       el('li', { text: 'Instagram shows the newest post top-left, so the bottom-right tile is posted first. The numbers on the grid show the order.' }),
       el('li', { text: 'A photo that fills one post can carry a frame with its camera details. Select it and pick a style under “Frame with photo details”. The border can be white, black, or a blurred copy of the photo.' }),
       el('li', { text: 'Post in multiples of 3 to keep the rows already on your profile lined up.' }),
+      el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its place name from OpenStreetMap, so its coordinates are sent there to look the name up.' }),
       el('li', { text: 'Pinned posts and Reels take up grid tiles too — unpin while a split picture is at the top of your profile.' })));
 }
 
@@ -1236,6 +1328,36 @@ function renderEditor(pane) {
   const cap = el('textarea', { rows: 3, maxLength: 2200, value: post.caption || '', 'aria-label': 'Caption',
     placeholder: count > 1 ? 'Optional. Used on every piece of this photo.' : many ? 'Optional. One caption for the whole post.' : 'Optional.' });
   cap.addEventListener('input', () => { post.caption = cap.value; capCount.textContent = `${cap.value.length}/2200`; save(); });
+
+  // people tagged in the photo on show; collaborators and location for the whole post. All empty unless filled in.
+  const namesGroup = (label, list, set, placeholder, note) => {
+    const warn = el('p', { class: 'note bad', hidden: true });
+    const input = el('input', { type: 'text', value: atNames(list), placeholder, 'aria-label': label, spellcheck: false, autocomplete: 'off' });
+    input.addEventListener('input', () => {
+      const r = readNames(input.value); set(r.ok.length ? r.ok : undefined); save();
+      warn.hidden = !r.bad.length;
+      warn.textContent = `${r.bad.map(w => `“${w}”`).join(', ')} ${r.bad.length > 1 ? 'are not Instagram usernames' : 'is not an Instagram username'} (letters, numbers, full stops and underscores only), so ${r.bad.length > 1 ? 'they are' : 'it is'} left out.`;
+    });
+    return el('div', { class: 'group' }, el('label', null, el('span', { text: label })), input, warn,
+      note ? el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: note }) : null);
+  };
+  const tagGroup = namesGroup(many ? (at ? `People tagged in photo ${at + 1}` : 'People tagged in the cover photo') : 'People tagged', it.tags, v => { it.tags = v; },
+    'Optional. Usernames, such as @name @friend', count > 1 ? 'Tagged on every piece of this photo.' : many ? 'Each photo in the post has its own tags.' : null);
+  const collabGroup = namesGroup('Collaborators', post.collab, v => { post.collab = v; }, 'Optional. Usernames to invite, such as @name',
+    'Each one gets an invite; once they accept, the post shows on their profile too.' + (count > 1 ? ' Used on every piece of this photo.' : ''));
+  const where = postPlace(post), gps = hasGps(post);
+  const placeIn = el('input', { type: 'text', maxLength: 100, value: where ? where.name : '', 'aria-label': 'Location', autocomplete: 'off',
+    placeholder: where && where.waiting ? 'Looking up the place…' : 'Optional. The place, as Instagram lists it' });
+  placeIn.addEventListener('input', () => { post.place = placeIn.value; save(); });
+  const useGps = el('button', { class: 'linkBtn', text: 'Use the photo’s GPS', onclick: () => { delete post.place; changed(); } });
+  const placeNote = typeof post.place === 'string'
+    ? (gps ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, post.place.trim() ? 'Typed by you. ' : 'No location. ', useGps) : null)
+    : !where ? null
+    : el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: where.waiting ? 'This photo carries GPS; its place name is being looked up on OpenStreetMap.'
+      : where.failed ? 'The place name for this photo’s GPS could not be looked up (offline?). It is tried again the next time the planner opens; you can type one meanwhile.'
+      : !where.name ? 'OpenStreetMap lists nothing at this photo’s GPS. Type a place if you want one.'
+      : `Found from the photo’s GPS on OpenStreetMap${where.area && where.area !== where.name ? ` · ${where.area}` : ''}. Change it if Instagram names it differently, or clear it to post without a location.` });
+  const placeGroup = el('div', { class: 'group' }, el('label', null, el('span', { text: 'Location' })), placeIn, placeNote);
 
   // the photos in this post, in swipe order
   const photoGroup = el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Photos in this post' }), el('span', { text: many ? `${at + 1} of ${photos.length}` : '1' })));
@@ -1344,6 +1466,7 @@ function renderEditor(pane) {
       seg('Rows', MAXH, it.h, h => setSpan(it, it.w, h))),
     frameGroup,
     el('div', { class: 'group' }, el('label', null, el('span', { text: 'Caption' }), capCount), cap),
+    tagGroup, collabGroup, placeGroup,
     el('div', { class: 'group btnRow' },
       el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: post.id, n: at }; $('#filePick').click(); } }),
       el('button', { class: 'danger', text: many ? 'Remove whole post' : 'Remove from grid', onclick: () => takeOff(post) })),
@@ -1388,6 +1511,7 @@ function handCard(order) {
     toast(await copyText(cap) ? 'Caption copied.' : 'Could not copy. Select the caption text and copy it yourself.');
   } }) : null;
   const mark = el('button', { text: 'Mark as posted', onclick: () => { state.posted[t.key] = true; changed(); } });
+  const extras = postExtras(t.item);
   box.append(
     el('div', { class: 'handNext' },
       sliceEl(t.item, t.i, t.j, 84, 'post'),
@@ -1396,6 +1520,7 @@ function handCard(order) {
         el('div', { class: 't2', text: `Row ${t.r + 1}, column ${t.c + 1}` + (parts > 1 ? ` · piece ${t.j * t.item.w + t.i + 1} of ${parts}` : many ? ` · ${files.length} photos` : '') }),
         el('div', { class: 't2', text: rec.name, title: rec.name }))),
     cap ? el('div', { class: 'handCap', text: cap }) : el('p', { class: 'muted small', text: 'No caption on this photo. Add one on the “Edit photo” tab if you want it.' }),
+    extras.length ? el('p', { class: 'small', style: { margin: '0 0 8px', whiteSpace: 'pre-line' }, text: extras.join('\n') }) : null,
     el('div', { class: 'btnRow' }, save, copy, mark));
   if (order.some((x, i) => i > idx && state.posted[x.key])) box.append(el('div', { class: 'msg warn', text: 'A later post is ticked while this one is not, so your profile may not end up matching this layout.' }));
   box.append(el('details', null, el('summary', { text: 'How to post it' }), el('ol', null,
@@ -1405,6 +1530,7 @@ function handCard(order) {
     files.length > 10 ? el('li', { text: 'If instagram.com does not take them all, post this one from the phone app, which takes up to 20.' }) : null,
     state.format === '3x4' ? el('li', { text: 'If instagram.com cuts a 3:4 tile shorter even on Original, post this size from the phone app instead.' }) : null,
     cap ? el('li', { text: 'Click “Copy caption” and paste it into the caption box.' }) : null,
+    extras.length ? el('li', { text: 'On the last screen before Share, add what is listed above: click the photo to tag people, and use Add collaborators and Add Location.' }) : null,
     el('li', { text: 'Share the post, then come back and click “Mark as posted”. The next tile moves up.' }),
     el('li', { text: 'For the cleanest result, post from the Instagram phone app with “Upload at highest quality” switched on in its settings (under media quality).' }))));
   return box;
@@ -1778,11 +1904,37 @@ function orderText(order) {
       const files = tileFiles(t, i + 1);
       lines.push(`${pad(i + 1)}.  One post with ${files.length} photos (row ${t.r + 1}, column ${t.c + 1}):`, ...files.map(f => `       ${f.name}    ${images.get(f.tile.item.imageId).name}`));
     } else lines.push(`${pad(i + 1)}.  ${tileName(t, i + 1)}    ${rec.name}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
-    if (t.item.caption) lines.push(...t.item.caption.split(/\r?\n/).map(l => '       ' + l), '');
+    const photos = photosOf(t.item), where = postPlace(t.item), extra = [];
+    photos.forEach((p, k) => { if (p.tags && p.tags.length) extra.push(`Tag${photos.length > 1 ? ` on slide ${k + 1}` : ''}: ${atNames(p.tags)}`); });
+    if (t.item.collab && t.item.collab.length) extra.push(`Collaborators: ${atNames(t.item.collab)}`);
+    if (where && where.name) extra.push(`Location: ${where.name}${where.area && where.area !== where.name ? ` (${where.area})` : ''}`);
+    lines.push(...extra.map(l => '       ' + l));
+    if (t.item.caption) lines.push(...t.item.caption.split(/\r?\n/).map(l => '       ' + l));
+    if (extra.length || t.item.caption) lines.push('');
   });
   const msgs = checks();
   if (msgs.length) lines.push('', 'Heads-up', ...msgs.map(m => '- ' + m.text));
   return lines.join('\r\n') + '\r\n';
+}
+// The same order for a program to follow: the files that make each post, and what goes with it.
+function planJson(order) {
+  const F = fmt();
+  return JSON.stringify({
+    app: 'grid-planner', kind: 'posting-plan', version: 1, made: today(),
+    size: { w: F.W, h: F.H }, crop: { '4x5': '4:5', '3x4': '3:4', '1x1': '1:1' }[state.format],
+    posts: order.map((t, i) => {
+      const parts = t.item.w * t.item.h, where = postPlace(t.item);
+      return {
+        n: i + 1, row: t.r + 1, col: t.c + 1,
+        piece: parts > 1 ? { n: t.j * t.item.w + t.i + 1, of: parts } : undefined,
+        photos: tileFiles(t, i + 1).map(f => ({ file: f.name, source: images.get(f.tile.item.imageId).name, tags: f.tile.item.tags || [] })),
+        caption: t.item.caption || '',
+        collaborators: t.item.collab || [],
+        location: where && where.name ? { name: where.name, area: where.area || '', from: where.own ? 'typed' : 'gps', lat: where.lat, lon: where.lon } : null,
+        posted: !!state.posted[t.key],
+      };
+    }),
+  }, null, 2) + '\n';
 }
 async function exportZip() {
   const order = postingOrder(); if (!order.length || run.active) return;
@@ -1795,6 +1947,7 @@ async function exportZip() {
         files.push({ name: all[i].name, blob: await renderTileBlob(all[i].tile, cache) });
       }
       files.push({ name: 'posting-order.txt', blob: new Blob([orderText(order)], { type: 'text/plain' }) });
+      files.push({ name: 'posting-plan.json', blob: new Blob([planJson(order)], { type: 'application/json' }) });
       download(await makeZip(files), `instagram-grid_${today()}.zip`);
     });
     toast(`Saved ${order.length} post${order.length > 1 ? 's' : ''}. Put them up starting with post-01.`);
@@ -1973,10 +2126,13 @@ async function postRun(all) {
 }
 
 // ---------- persistence ----------
-const savedPhoto = ({ imageId, z, cx, cy, frame }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined });
+const savedPhoto = ({ imageId, z, cx, cy, frame, tags }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined, tags: tags && tags.length ? [...tags] : undefined });
+const cleanNames = v => { const r = Array.isArray(v) ? readNames(v.map(String).join(' ')).ok : []; return r.length ? r : undefined; };
 function serialize() {
   return { format: state.format, bg: state.bg, sharpen: state.sharpen, showOrder: state.showOrder, sort: state.sort, posted: { ...state.posted }, links: { ...state.links },
-    items: state.items.map(it => ({ id: it.id, row: it.row, col: it.col, w: it.w, h: it.h, caption: it.caption || '', ...savedPhoto(it), slides: it.slides ? it.slides.map(savedPhoto) : undefined })) };
+    items: state.items.map(it => ({ id: it.id, row: it.row, col: it.col, w: it.w, h: it.h, caption: it.caption || '',
+      collab: it.collab && it.collab.length ? [...it.collab] : undefined, place: typeof it.place === 'string' ? it.place : undefined,
+      ...savedPhoto(it), slides: it.slides ? it.slides.map(savedPhoto) : undefined })) };
 }
 function cleanFrame(f) {
   if (!f || typeof f !== 'object') return null;
@@ -1995,12 +2151,13 @@ function applyState(p) {
   state.showOrder = p.showOrder !== false;
   state.sort = Object.hasOwn(SORTS, p.sort) ? p.sort : '';
   state.items = []; state.selected = null;
-  const photo = raw => ({ imageId: String(raw.imageId), z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: cleanFrame(raw.frame) || undefined });
+  const photo = raw => ({ imageId: String(raw.imageId), z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: cleanFrame(raw.frame) || undefined, tags: cleanNames(raw.tags) });
   for (const raw of Array.isArray(p.items) ? p.items : []) {
     const list = raw ? [raw, ...(Array.isArray(raw.slides) ? raw.slides : [])].filter(q => q && images.has(String(q.imageId))).slice(0, MAXPHOTOS).map(photo) : [];
     if (!list.length) continue;
     const w = int(raw.w, 1, COLS, 1), h = int(raw.h, 1, MAXH, 1);
-    const it = { id: String(raw.id || uid()), w, h, col: int(raw.col, 0, COLS - w, 0), row: int(raw.row, 0, 500, 0), caption: String(raw.caption || '').slice(0, 2200), ...list[0] };
+    const it = { id: String(raw.id || uid()), w, h, col: int(raw.col, 0, COLS - w, 0), row: int(raw.row, 0, 500, 0), caption: String(raw.caption || '').slice(0, 2200),
+      collab: cleanNames(raw.collab), place: typeof raw.place === 'string' ? raw.place.slice(0, 100) : undefined, ...list[0] };
     if (list.length > 1 && oneTile(it)) it.slides = list.slice(1).map(q => ({ id: uid(), w: 1, h: 1, ...q }));
     if (overlapping(it.row, it.col, w, h, it.id).length) continue;
     photosOf(it).forEach(clampItem); state.items.push(it);
@@ -2029,6 +2186,7 @@ function dbDelImage(id) { if (db) idbReq(idbStore('images', 'readwrite').delete(
 let ready = false;                      // true once the saved plan is back on screen; nothing is written before that, or an empty page could replace it
 const saveNow = () => { if (db && ready) idbReq(idbStore('kv', 'readwrite').put(serialize(), 'project')).catch(dbFail); };
 const save = debounce(saveNow, 350);
+const savePlaces = debounce(() => { if (db) idbReq(idbStore('kv', 'readwrite').put({ ...places }, 'places')).catch(dbFail); }, 500);
 // Settles once the plan, and every photo handed to the database before it, is on disk. Grid Planner.exe waits for this before its window closes.
 const flush = () => new Promise(res => {
   if (!db || !ready) return res();
@@ -2044,6 +2202,9 @@ async function restore() {
   for (const r of saved) {
     try { await addImage(r.blob, r.name, r.id, r.previewBlob, r.added); } catch (e) { /* skip unreadable */ }
   }
+  const kept = await idbReq(idbStore('kv', 'readonly').get('places'));
+  for (const [k, v] of Object.entries(kept && typeof kept === 'object' ? kept : {}))
+    if (/^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(k) && v && typeof v === 'object') places[k] = { name: String(v.name || '').slice(0, 100), area: String(v.area || '').slice(0, 100) };
   applyState(await idbReq(idbStore('kv', 'readonly').get('project')));
 }
 function clearEverything() {
@@ -2086,7 +2247,7 @@ async function openProjectFile(file) {
     applyState(data.project); syncControls();
   });
   if (!readable) { toast('None of the photos in that file could be read, so nothing was changed.'); return; }
-  changed();
+  changed(); findPlaces();
 }
 
 // ---------- wiring ----------
@@ -2170,10 +2331,10 @@ async function init() {
   bindUI();
   try { db = await dbOpen(); await withBusy('Opening your saved plan…', restore); } catch (e) { db = null; dbFail(); }     // the page is locked until the plan is back
   ready = true;
-  syncControls(); renderAll();
+  syncControls(); renderAll(); findPlaces();
   await refreshServer(true); renderAll();
 }
-window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, get server() { return server; } };
+window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, get server() { return server; } };
 init();
 })();
 </script>
