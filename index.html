@@ -63,6 +63,11 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 #side{border-left:1px solid var(--line)}
 #stage{overflow:auto;padding:20px 16px 48px;min-height:0}
 .panelHead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.panelHead:has(.headBtns){flex-wrap:wrap}
+.headBtns{display:flex;gap:6px;align-items:center;margin-left:auto}
+.headBtns button,#clearMenu summary{white-space:nowrap}
+#clearMenu summary{padding:4px 10px;font-size:12.5px}
+#clearMenu .menuBody{position:fixed;right:auto}
 .stageCard{max-width:540px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
 .stageHead{margin-bottom:12px}
 .stageHead p{font-size:13px}
@@ -253,7 +258,8 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 
 <main>
   <aside class="panel" id="library">
-    <div class="panelHead"><h2>Photos <span id="libCount" class="muted"></span></h2><button id="btnSort" hidden></button></div>
+    <div class="panelHead"><h2>Photos <span id="libCount" class="muted"></span></h2><div class="headBtns"><button id="btnSort" hidden></button>
+      <details class="menu" id="clearMenu" hidden><summary title="Remove photos, to start on a new set">Clear</summary><div class="menuBody" id="clearBody"></div></details></div></div>
     <div id="libList" class="libList"></div>
     <div id="libEmpty" class="empty">Add photos, or drop them anywhere on this page — a zip from Google Photos works too.<br>Then drag them onto the grid.</div>
     <button id="btnPlaceAll" class="wide">Place unused photos</button>
@@ -1279,6 +1285,7 @@ function renderLibrary() {
   }
   $('#libCount').textContent = images.size ? `${images.size}` : '';
   $('#btnSort').hidden = images.size < 2;
+  $('#clearMenu').hidden = !images.size; if (!images.size) $('#clearMenu').open = false;
   $('#btnSort').textContent = SORTS[state.sort] || 'Sort by date';
   $('#btnSort').title = state.sort ? `Sorted by the date taken. Click for ${state.sort === 'old' ? 'newest' : 'oldest'} first.` : 'Sort by the date the photos were taken';
   $('#libEmpty').hidden = images.size > 0;
@@ -2359,6 +2366,25 @@ async function restore() {
     if (/^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(k) && v && typeof v === 'object' && v.v === PLACE_V) places[k] = { area: String(v.area || '').slice(0, 100), v: PLACE_V };
   applyState(await idbReq(idbStore('kv', 'readonly').get('project')));
 }
+// Clear menu in the photo list. Plan settings and saved usernames always stay.
+const fullyPosted = it => { for (let j = 0; j < it.h; j++) for (let i = 0; i < it.w; i++) if (!state.posted[`${it.id}:${i}:${j}`]) return false; return true; };
+function fillClearMenu() {
+  const menu = $('#clearMenu'), s = n => n === 1 ? '' : 's';
+  const unused = [...images.keys()].filter(id => !timesUsed(id));
+  const done = state.items.filter(fullyPosted), keepIds = new Set(state.items.filter(it => !done.includes(it)).flatMap(it => photosOf(it).map(p => p.imageId)));
+  const donePhotos = [...new Set(done.flatMap(it => photosOf(it).map(p => p.imageId)))].filter(id => !keepIds.has(id));
+  const act = (question, fn, msg) => () => { menu.open = false; if (!confirm(question + '\n\nThis cannot be undone. Your plan settings and saved usernames stay.')) return; fn(); undo = null; changed(); toast(msg); };
+  $('#clearBody').replaceChildren(...[
+    el('button', { text: `Photos not on the grid (${unused.length})`, disabled: !unused.length,
+      onclick: act(`Remove ${unused.length} photo${s(unused.length)} that ${unused.length === 1 ? 'is' : 'are'} not on the grid?`, () => unused.forEach(removeImage), `Removed ${unused.length} photo${s(unused.length)} that ${unused.length === 1 ? 'was' : 'were'} not on the grid.`) }),
+    done.length ? el('button', { text: `Posted posts and their photos (${done.length} post${s(done.length)})`,
+      onclick: act(`Take ${done.length} post${s(done.length)} marked as posted off the grid and remove ${donePhotos.length === 1 ? 'its photo' : `their ${donePhotos.length} photos`}? Posts not yet posted stay.`,
+        () => { done.forEach(removeItem); donePhotos.forEach(removeImage); }, `Cleared ${done.length} posted post${s(done.length)}. Posts not yet posted stay where they are.`) }) : null,
+    el('button', { class: 'danger', text: 'Everything — start a new set',
+      onclick: act(`Remove all ${images.size} photo${s(images.size)} and clear the grid, to start a new set?`, clearEverything, 'Cleared. Add the new set with Add photos.') }),
+    el('p', { class: 'muted', text: 'Plan settings and saved usernames stay. Save a project file first (Project menu) if you may want this set back.' })].filter(Boolean));
+}
+
 function clearEverything() {
   for (const id of [...images.keys()]) removeImage(id);
   state.items = []; state.posted = {}; state.links = {}; state.selected = null; undo = null;
@@ -2457,7 +2483,16 @@ function bindUI() {
     menu.open = false;
     if (!images.size || confirm('Remove every photo and clear the grid? This cannot be undone.')) { clearEverything(); changed(); }
   });
-  document.addEventListener('pointerdown', e => { if (menu.open && !menu.contains(e.target)) menu.open = false; });
+  $('#clearMenu').addEventListener('toggle', e => {       // the photo panel clips what sticks out of it, so the menu is placed over the page
+    if (!e.target.open) return;
+    fillClearMenu();
+    const r = $('#clearMenu summary').getBoundingClientRect(), body = $('#clearBody');
+    body.style.left = Math.max(8, Math.min(r.left, innerWidth - body.offsetWidth - 8)) + 'px'; body.style.top = Math.round(r.bottom + 6) + 'px';
+  });
+  document.addEventListener('pointerdown', e => {
+    if (menu.open && !menu.contains(e.target)) menu.open = false;
+    if ($('#clearMenu').open && !$('#clearMenu').contains(e.target)) $('#clearMenu').open = false;
+  });
   window.addEventListener('keydown', e => {
     if (run.active || busyCount || e.target.closest('input, select, textarea')) return;
     const it = selItem();
