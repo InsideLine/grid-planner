@@ -128,6 +128,9 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .cropper .vline,.cropper .hline{position:absolute;pointer-events:none;filter:drop-shadow(0 0 1px rgba(0,0,0,.9))}
 .cropper .vline{top:0;bottom:0;border-left:1px dashed rgba(255,255,255,.95)}
 .cropper .hline{left:0;right:0;border-top:1px dashed rgba(255,255,255,.95)}
+.cropper .cselect{position:absolute;pointer-events:none;box-shadow:inset 0 0 0 2px var(--accent);z-index:2}
+.cropper .cdiv{position:absolute;left:0;right:0;height:16px;margin-top:-8px;cursor:row-resize;z-index:3;touch-action:none}
+.cropper .cdiv::after{content:'';position:absolute;left:35%;right:35%;top:6px;height:4px;border-radius:2px;background:#fff;box-shadow:0 0 0 1px rgba(0,0,0,.45)}
 .cropper .bleed{position:absolute;top:0;bottom:0;pointer-events:none;background:repeating-linear-gradient(135deg,rgba(0,0,0,.5) 0 4px,rgba(0,0,0,.26) 4px 8px)}
 .sub{font-size:12px;color:var(--muted);text-align:center;margin-top:6px}
 .group{margin-top:16px}
@@ -444,10 +447,10 @@ function newItem(imageId, row, col) {
 // it.slides, each with its own crop and frame, and shaped like a one-tile post so the same drawing code serves them all.
 const photosOf = it => it.slides ? [it, ...it.slides] : [it];
 const oneTile = it => it.w === 1 && it.h === 1;
-const timesUsed = id => state.items.reduce((n, it) => n + photosOf(it).filter(p => p.imageId === id).length, 0);
+const timesUsed = id => state.items.reduce((n, it) => n + photosOf(it).flatMap(idsOf).filter(x => x === id).length, 0);
 const shownIndex = post => shown.post === post.id ? clamp(shown.n, 0, photosOf(post).length - 1) : 0;
 function setPhotos(post, list) {
-  const [cover, ...rest] = list.map(({ imageId, z, cx, cy, frame, tags }) => ({ imageId, z, cx, cy, frame, tags }));      // copied before the cover's own values are overwritten
+  const [cover, ...rest] = list.map(({ imageId, z, cx, cy, frame, tags, collage }) => ({ imageId, z, cx, cy, frame, tags, collage }));      // copied before the cover's own values are overwritten
   Object.assign(post, cover);
   if (rest.length) post.slides = rest.map(p => ({ id: uid(), w: 1, h: 1, ...p })); else delete post.slides;
   photosOf(post).forEach(clampItem);
@@ -457,7 +460,7 @@ const onInstagram = it => !!state.posted[it.id + ':0:0'];
 function findPhoto(id, not) {
   const sel = selItem();
   for (const post of sel ? [sel, ...state.items] : state.items) {
-    const photo = post !== not && oneTile(post) && !onInstagram(post) && photosOf(post).find(p => p.imageId === id);
+    const photo = post !== not && oneTile(post) && !onInstagram(post) && photosOf(post).find(p => p.imageId === id && !p.collage);
     if (photo) return { post, photo };
   }
   return null;
@@ -871,7 +874,7 @@ function shotInfo(rec) {
 // A frame puts a photo that fills one post into a window, with its details written in the margin.
 // Sizes below are for a 1080-wide post and scale with it (u).
 const newFrame = () => ({ style: '', fit: 'whole', back: 'fill', blur: 40, size: 'slim', camera: true, lens: true, settings: true, film: true, date: false, note: '' });
-const framed = it => !!(it.frame && Object.hasOwn(FRAMES, it.frame.style) && it.w === 1 && it.h === 1);
+const framed = it => !!(it.frame && !it.collage && Object.hasOwn(FRAMES, it.frame.style) && it.w === 1 && it.h === 1);
 const hexRGB = hex => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const mixHex = (a, b, t) => { const q = hexRGB(b); return '#' + hexRGB(a).map((v, i) => Math.round(v + (q[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
 // Dark enough that light writing reads better on it than dark writing (the point where the two contrasts are equal).
@@ -1167,6 +1170,8 @@ async function importFiles(files) {
 }
 function removeImage(id) {
   const rec = images.get(id); if (!rec) return;
+  for (const it of state.items) for (const p of photosOf(it))       // a collage loses that photo; with one left it is a plain photo again
+    while (p.collage && p.collage.parts.some(q => q.imageId === id)) dropPart(p, p.collage.parts.findIndex(q => q.imageId === id));
   for (const it of [...state.items]) {
     const all = photosOf(it), keep = all.filter(p => p.imageId !== id);
     if (!keep.length) removeItem(it); else if (keep.length < all.length) setPhotos(it, keep);
@@ -1178,14 +1183,86 @@ function removeImage(id) {
   images.delete(id); dbDelImage(id);
 }
 
+// ---------- collages ----------
+// A collage stacks 2 or 3 photos in one post, one above the other, each cropped in a band of its own; the space around
+// them takes the Fill color. It is held on the photo (p.collage), so a collage can also be one of the photos in a post:
+// { parts: [{ imageId, z, cx, cy }], sizes: [shares of the height, adding up to 1], gap, edge } — gap and edge in pixels of a
+// 1080-wide post. p.imageId is always the first part's photo, so code that only needs "a picture of it" keeps working.
+const idsOf = p => p.collage ? p.collage.parts.map(q => q.imageId) : [p.imageId];
+const photoName = p => idsOf(p).map(id => images.get(id).name).join(' + ');
+let partSel = { id: null, n: 0 };       // which photo of the collage on show the editor works on
+function collageSlots(p, F) {
+  const c = p.collage, n = c.parts.length, s = F.W / 1080, gap = Math.round(c.gap * s), edge = Math.round(c.edge * s);
+  const inner = F.H - 2 * edge - gap * (n - 1), w = F.W - 2 * edge, out = [];
+  let acc = 0, top = edge;
+  for (let k = 0; k < n; k++) {
+    acc += Number.isFinite(c.sizes[k]) ? c.sizes[k] : 1 / n;
+    const bottom = k === n - 1 ? F.H - edge : Math.round(edge + inner * acc + gap * k);
+    out.push({ x: edge, y: top, w, h: Math.max(1, bottom - top) });
+    top = bottom + gap;
+  }
+  return out;
+}
+function partGeom(part, slot) {          // like geom(), for one photo of a collage inside its band
+  const im = images.get(part.imageId), k = Math.max(slot.w / im.w, slot.h / im.h) * part.z, iw = im.w * k, ih = im.h * k;
+  return { im, k, iw, ih, x0: slot.w / 2 - part.cx * iw, y0: slot.h / 2 - part.cy * ih };
+}
+function clampPart(part, slot) {
+  const g = partGeom(part, slot);
+  const x0 = clamp(g.x0, Math.min(0, slot.w - g.iw), Math.max(0, slot.w - g.iw)), y0 = clamp(g.y0, Math.min(0, slot.h - g.ih), Math.max(0, slot.h - g.ih));
+  part.cx = (slot.w / 2 - x0) / g.iw; part.cy = (slot.h / 2 - y0) / g.ih;
+}
+function zoomPart(part, slot, z, px, py) {      // (px, py): the point that stays put, from the band's corner
+  z = clamp(z, ZMIN, ZMAX);
+  const g = partGeom(part, slot), ux = (px - g.x0) / g.iw, uy = (py - g.y0) / g.ih, r = z / part.z, iw = g.iw * r, ih = g.ih * r;
+  part.z = z; part.cx = (slot.w / 2 - (px - ux * iw)) / iw; part.cy = (slot.h / 2 - (py - uy * ih)) / ih;
+  clampPart(part, slot);
+}
+const clampCollage = p => { const S = collageSlots(p, fmt()); p.collage.parts.forEach((q, k) => clampPart(q, S[k])); };
+function uncollage(p) {                  // back to a plain photo: the collage's first photo, with a fresh crop
+  p.imageId = p.collage.parts[0].imageId; p.z = 1; p.cx = p.cy = 0.5; delete p.collage;
+}
+function dropPart(p, n) {
+  const c = p.collage; c.parts.splice(n, 1); c.sizes.splice(n, 1);
+  const sum = c.sizes.reduce((a, b) => a + b, 0) || 1; c.sizes = c.sizes.map(v => v / sum);
+  if (c.parts.length < 2) uncollage(p); else { p.imageId = c.parts[0].imageId; clampCollage(p); }
+}
+// 2 or 3 photos from the list become one post, in the order they were clicked. Photos already on the grid move into it.
+function makeCollage(ids) {
+  ids = [...new Set(ids)].filter(id => images.has(id)).slice(0, 3); if (ids.length < 2) return;
+  const there = ids.map(id => findPhoto(id)).find(f => f && !f.post.slides), at = there ? { r: there.post.row, c: there.post.col } : firstFree();
+  const lifted = ids.map(id => lift(id));
+  const post = newItem(ids[0], at.r, at.c);
+  post.collage = { parts: ids.map(id => ({ imageId: id, z: 1, cx: 0.5, cy: 0.5 })), sizes: ids.map(() => 1 / ids.length), gap: 12, edge: 0 };
+  const tags = [...new Set(lifted.flatMap(q => q.tags || []))].slice(0, MAXNAMES); if (tags.length) post.tags = tags;
+  postWords(post, lifted); clampCollage(post);
+  state.selected = post.id; tab = 'edit'; shown = { post: post.id, n: 0 }; partSel = { id: post.id, n: 0 }; chosen.clear(); changed();
+  toast(`${ids.length} photos are now one collage. Click a photo in it to choose it, then drag or zoom to crop it.`);
+}
+function addToCollage(post, p, ids) {
+  const c = p.collage, room = 3 - c.parts.length, fresh = [...new Set(ids)].filter(id => images.has(id) && !c.parts.some(q => q.imageId === id)).slice(0, room);
+  if (!fresh.length) { toast(room ? 'Those photos are already in the collage.' : 'A collage holds up to 3 photos.'); return; }
+  for (const id of fresh) { lift(id, post); c.parts.push({ imageId: id, z: 1, cx: 0.5, cy: 0.5 }); }
+  c.sizes = c.parts.map(() => 1 / c.parts.length); clampCollage(p); clearPosted(post);
+  partSel = { id: p.id, n: c.parts.length - 1 }; chosen.clear(); changed();
+}
+function paintCollage(x, p, F) {         // on screen, from the light copies; the export draws each photo at full quality
+  x.fillStyle = state.bg; x.fillRect(0, 0, F.W, F.H); x.imageSmoothingQuality = 'high';
+  collageSlots(p, F).forEach((s, k) => {
+    const g = partGeom(p.collage.parts[k], s);
+    x.save(); x.beginPath(); x.rect(s.x, s.y, s.w, s.h); x.clip();
+    x.drawImage(g.im.prevEl, s.x + g.x0, s.y + g.y0, g.iw, g.ih); x.restore();
+  });
+}
+
 // ---------- slice views (a positioned <img> inside a clipping box) ----------
 function positionView(v, it) {
   const g = geom(it), F = g.F;
-  if (v.canvas) {                       // a framed photo: redraw its post (the grid shows only the middle part)
-    if (!g.L) return;
+  if (v.canvas) {                       // a framed photo or a collage: redraw its post (the grid shows only the middle part)
+    if (!g.L && !it.collage) return;
     const x = v.canvas.getContext('2d'), s = v.canvas.width / (v.mode === 'grid' ? F.tw : F.W);
     x.setTransform(s, 0, 0, s, v.mode === 'grid' ? -F.bleed * s : 0, 0);
-    paintPost(x, g, images.get(it.imageId).prevEl);
+    if (it.collage) paintCollage(x, it, F); else paintPost(x, g, images.get(it.imageId).prevEl);
     return;
   }
   const ox = v.mode === 'grid' ? F.bleed + v.i * F.tw : v.mode === 'post' ? v.i * F.tw : 0;
@@ -1194,7 +1271,7 @@ function positionView(v, it) {
   v.img.style.transform = `translate(${(g.x0 - ox) * v.f}px,${(g.y0 - oy) * v.f}px)`;
 }
 function attachView(box, it, i, j, f, mode) {
-  if (framed(it)) {
+  if (framed(it) || it.collage) {
     const dpr = window.devicePixelRatio || 1;
     const canvas = el('canvas', { width: Math.max(1, Math.round(parseFloat(box.style.width) * dpr)), height: Math.max(1, Math.round(parseFloat(box.style.height) * dpr)) });
     box.append(canvas);
@@ -1300,12 +1377,15 @@ function renderChosen() {
     const at = ids.indexOf(card.dataset.id), no = card.querySelector('.pickNo');
     card.classList.toggle('chosen', at >= 0); no.hidden = at < 0; no.textContent = at + 1;
   }
+  const showing = post && photosOf(post)[shownIndex(post)], colTarget = showing && showing.collage && showing.collage.parts.length + n <= 3 ? showing : null;
   bar.hidden = !n;
   bar.replaceChildren(...(n ? [
     el('div', { class: 'who' }, el('strong', { text: `${n} photo${n > 1 ? 's' : ''} chosen` }), el('button', { class: 'linkBtn', text: 'Clear', onclick: () => { chosen.clear(); renderChosen(); } })),
     n > 1 ? el('button', { class: 'primary wide', text: 'Make one post', onclick: () => undoable(() => makePost(ids)) }) : null,
     post && oneTile(post) ? el('button', { class: 'wide', text: 'Add to selected post', onclick: () => { undoable(() => addToPost(post, ids)); chosen.clear(); changed(); } }) : null,
-    n === 1 ? el('p', { class: 'muted small', text: 'Click more photos, in the order people will swipe, to put them in one post.' }) : null].filter(Boolean) : []));
+    n >= 2 && n <= 3 ? el('button', { class: 'wide', text: 'Stack as a collage', title: 'Stack these photos in one post, one above the other, in the order you clicked them', onclick: () => undoable(() => makeCollage(ids)) }) : null,
+    colTarget ? el('button', { class: 'wide', text: 'Add to the collage', title: 'Add to the collage selected on the grid', onclick: () => undoable(() => addToCollage(post, colTarget, ids)) }) : null,
+    n === 1 ? el('p', { class: 'muted small', text: 'Click more photos, in the order people will swipe, to put them in one post — or 2 to 3 photos to stack as a collage.' }) : null].filter(Boolean) : []));
 }
 
 const sliderFromZ = z => Math.round(1000 * Math.log(z / ZMIN) / Math.log(ZMAX / ZMIN));
@@ -1327,6 +1407,7 @@ function helpEl() {
     el('ul', null,
       el('li', { text: 'Instagram shows the newest post top-left, so the bottom-right tile is posted first. The numbers on the grid show the order.' }),
       el('li', { text: 'A photo that fills one post can carry a frame with its camera details. Select it and pick a style under “Frame with photo details”. The border can be white, black, or a blurred copy of the photo.' }),
+      el('li', { text: 'To stack 2 or 3 photos in one post (a collage), click them in the photo list in order and choose “Stack as a collage”. In the editor, click each photo to crop it, and drag the lines between them to change their heights.' }),
       el('li', { text: 'Post in multiples of 3 to keep the rows already on your profile lined up.' }),
       el('li', { text: 'In a post with several photos, tag someone in many of them at once with the photo numbers under “Who is in which photo”. The Posting order tab has settings for every post (Facebook, comments, likes, a location for posts without GPS) and a list of everyone tagged, to check or rename them.' }),
       el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its town or city as the location, from OpenStreetMap, so its coordinates are sent there to look the town up. Type a place to be more specific.' }),
@@ -1338,10 +1419,35 @@ function renderEditor(pane) {
   if (!post) { pane.append(helpEl()); return; }
   const photos = photosOf(post), at = shownIndex(post), many = photos.length > 1, it = photos[at];      // it: the photo on show, which for most posts is the post itself
   const rec = images.get(it.imageId), g = geom(it), F = g.F;
-  const bw = g.L ? F.W : g.Aw, bh = g.L ? F.H : g.Ah;            // a framed photo is edited on its whole post
+  const col = it.collage, whole = !!(g.L || col), bw = whole ? F.W : g.Aw, bh = whole ? F.H : g.Ah;      // a framed photo or a collage is edited on its whole post
   const fe = Math.min(Math.max(200, pane.clientWidth || 300) / bw, clamp(window.innerHeight - 480, 220, 440) / bh);
   const box = el('div', { class: 'cropper', style: { width: bw * fe + 'px', height: bh * fe + 'px' } });
   attachView(box, it, 0, 0, fe, 'area');
+  // a collage: the photo being worked on is outlined, and the lines between photos can be dragged to change their heights
+  const slots = col ? collageSlots(it, F) : null, pn = col ? (partSel.id === it.id ? clamp(partSel.n, 0, col.parts.length - 1) : 0) : 0, part = col ? col.parts[pn] : null;
+  if (col) {
+    const sel = slots[pn];
+    box.append(el('div', { class: 'cselect', style: { left: sel.x * fe + 'px', top: sel.y * fe + 'px', width: sel.w * fe + 'px', height: sel.h * fe + 'px' } }));
+    for (let k = 0; k < slots.length - 1; k++) {
+      const gapPx = slots[k + 1].y - slots[k].y - slots[k].h, span = slots[k].h + slots[k + 1].h, pair = col.sizes[k] + col.sizes[k + 1];
+      const line = el('div', { class: 'cdiv', title: 'Drag to change the heights', style: { top: (slots[k].y + slots[k].h + gapPx / 2) * fe + 'px' } });
+      line.addEventListener('pointerdown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault(); e.stopPropagation(); line.setPointerCapture(e.pointerId);
+        const r = box.getBoundingClientRect();
+        const mv = ev => {
+          const a = clamp(((ev.clientY - r.top) / fe - gapPx / 2 - slots[k].y) / span, 0.15, 0.85);
+          col.sizes[k] = pair * a; col.sizes[k + 1] = pair - col.sizes[k];
+          const s = collageSlots(it, F); clampPart(col.parts[k], s[k]); clampPart(col.parts[k + 1], s[k + 1]);
+          line.style.top = (s[k].y + s[k].h + gapPx / 2) * fe + 'px'; repositionItem(it); save();
+        };
+        const up = () => { line.removeEventListener('pointermove', mv); line.removeEventListener('pointerup', up); line.removeEventListener('pointercancel', up); renderAll(); };
+        line.addEventListener('pointermove', mv); line.addEventListener('pointerup', up); line.addEventListener('pointercancel', up);
+      });
+      box.append(line);
+    }
+  }
+  const slotAt = (px, py) => slots.findIndex(s => px >= s.x && px < s.x + s.w && py >= s.y && py < s.y + s.h);
   const hidden = F.bleed > 0 && at === 0;                         // the grid shows only the cover, so only there is anything hidden by it
   if (hidden) box.append(
     el('div', { class: 'bleed', style: { left: 0, width: F.bleed * fe + 'px' } }),
@@ -1352,33 +1458,55 @@ function renderEditor(pane) {
   const zoomLabel = el('span'), slider = el('input', { type: 'range', min: 0, max: 1000, step: 1 });
   const quality = el('p', { class: 'note bad' });
   const refresh = () => {
-    const k = geom(it).k;
-    slider.value = sliderFromZ(it.z); zoomLabel.textContent = Math.round(it.z * 100) + '%';
+    const z = col ? part.z : it.z, k = col ? partGeom(part, slots[pn]).k : geom(it).k;
+    slider.value = sliderFromZ(z); zoomLabel.textContent = Math.round(z * 100) + '%';
     quality.hidden = k <= 1.15;
-    quality.textContent = `This photo is being enlarged ${k.toFixed(1)}× to fill these tiles and may look soft. Use a larger photo, zoom out, or cover fewer tiles.`;
+    quality.textContent = col ? `This photo is being enlarged ${k.toFixed(1)}× to fill its place in the collage and may look soft. Zoom out, or use a larger photo.`
+      : `This photo is being enlarged ${k.toFixed(1)}× to fill these tiles and may look soft. Use a larger photo, zoom out, or cover fewer tiles.`;
   };
   const live = () => { repositionItem(it); refresh(); save(); };
 
   box.addEventListener('pointerdown', e => {
     if (e.button !== 0) return;
     e.preventDefault(); box.setPointerCapture(e.pointerId);
-    let lx = e.clientX, ly = e.clientY;
+    let lx = e.clientX, ly = e.clientY, n = pn;
+    if (col) { const r = box.getBoundingClientRect(), hit = slotAt((e.clientX - r.left) / fe, (e.clientY - r.top) / fe); if (hit >= 0) n = hit; }      // the photo under the pointer
     const mv = ev => {
-      const q = geom(it);
-      it.cx -= (ev.clientX - lx) / fe / q.iw; it.cy -= (ev.clientY - ly) / fe / q.ih;
-      lx = ev.clientX; ly = ev.clientY; clampItem(it); live();
+      if (col) { const P = col.parts[n], S = slots[n], q = partGeom(P, S); P.cx -= (ev.clientX - lx) / fe / q.iw; P.cy -= (ev.clientY - ly) / fe / q.ih; clampPart(P, S); }
+      else { const q = geom(it); it.cx -= (ev.clientX - lx) / fe / q.iw; it.cy -= (ev.clientY - ly) / fe / q.ih; clampItem(it); }
+      lx = ev.clientX; ly = ev.clientY; live();
     };
-    const up = () => { box.removeEventListener('pointermove', mv); box.removeEventListener('pointerup', up); box.removeEventListener('pointercancel', up); };
+    const up = () => {
+      box.removeEventListener('pointermove', mv); box.removeEventListener('pointerup', up); box.removeEventListener('pointercancel', up);
+      if (col && n !== pn) { partSel = { id: it.id, n }; renderAll(); }
+    };
     box.addEventListener('pointermove', mv); box.addEventListener('pointerup', up); box.addEventListener('pointercancel', up);
   });
   box.addEventListener('wheel', e => {
     e.preventDefault();
-    const r = box.getBoundingClientRect(), q = geom(it);
-    zoomAt(it, it.z * Math.exp(-e.deltaY * 0.0015), (e.clientX - r.left) / fe - q.ox, (e.clientY - r.top) / fe - q.oy); live();
+    const r = box.getBoundingClientRect(), px = (e.clientX - r.left) / fe, py = (e.clientY - r.top) / fe;
+    if (col) {
+      const hit = slotAt(px, py), n = hit >= 0 ? hit : pn, P = col.parts[n], S = slots[n];
+      zoomPart(P, S, P.z * Math.exp(-e.deltaY * 0.0015), px - S.x, py - S.y);
+      if (n !== pn) { partSel = { id: it.id, n }; save(); renderAll(); } else live();
+      return;
+    }
+    const q = geom(it);
+    zoomAt(it, it.z * Math.exp(-e.deltaY * 0.0015), px - q.ox, py - q.oy); live();
   }, { passive: false });
-  slider.addEventListener('input', () => { const q = geom(it); zoomAt(it, zFromSlider(+slider.value), q.Aw / 2, q.Ah / 2); live(); });
+  slider.addEventListener('input', () => {
+    if (col) { const S = slots[pn]; zoomPart(part, S, zFromSlider(+slider.value), S.w / 2, S.h / 2); }
+    else { const q = geom(it); zoomAt(it, zFromSlider(+slider.value), q.Aw / 2, q.Ah / 2); }
+    live();
+  });
 
   const fit = mode => {
+    if (col) {
+      const S = slots[pn], im = images.get(part.imageId), a = S.w / im.w, b = S.h / im.h;
+      if (mode === 'fill') part.z = 1;
+      if (mode === 'whole') part.z = clamp(Math.min(a, b) / Math.max(a, b), ZMIN, ZMAX);
+      part.cx = part.cy = 0.5; clampPart(part, S); live(); return;
+    }
     const im = images.get(it.imageId), q = geom(it), a = q.Aw / im.w, b = q.Ah / im.h;
     if (mode === 'fill') it.z = 1;
     if (mode === 'whole') it.z = clamp(Math.min(a, b) / Math.max(a, b), ZMIN, ZMAX);
@@ -1551,25 +1679,49 @@ function renderEditor(pane) {
     }
   }
   const shot = [info.camera, info.lens, ...info.settings, info.film, info.date].filter(Boolean).join(' · ');
+  const collageGroup = col ? (() => {
+    const n = col.parts.length;
+    const gapSlider = (label, key) => {
+      const val = el('span', { text: `${col[key]} px`, style: { width: '46px', textAlign: 'right' } });
+      const r = el('input', { type: 'range', min: 0, max: 60, step: 1, value: col[key], 'aria-label': label, style: { flex: '1', width: 'auto', minWidth: '0' } });
+      r.addEventListener('input', () => { col[key] = +r.value; val.textContent = `${r.value} px`; clampCollage(it); repositionItem(it); save(); });
+      r.addEventListener('change', () => renderAll());
+      return el('div', { class: 'seg' }, el('span', { text: label }), r, val);
+    };
+    const move = d => { const q = col.parts; [q[pn], q[pn + d]] = [q[pn + d], q[pn]]; it.imageId = q[0].imageId; partSel = { id: it.id, n: pn + d }; clampCollage(it); clearPosted(post); changed(); };
+    return el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Collage' }), el('span', { text: `photo ${pn + 1} of ${n} chosen` })),
+      el('div', { class: 'btnRow', style: { marginBottom: '8px' } },
+        el('button', { text: '↑ Move up', disabled: pn === 0, onclick: () => move(-1) }),
+        el('button', { text: '↓ Move down', disabled: pn === n - 1, onclick: () => move(1) }),
+        el('button', { text: 'Take out', title: 'Take this photo out of the collage; it stays in your photo list', onclick: () => {
+          undoable(() => { dropPart(it, pn); clearPosted(post); }); partSel = { id: it.id, n: Math.max(0, pn - 1) }; changed();
+        } })),
+      gapSlider('Between', 'gap'), gapSlider('Edges', 'edge'),
+      el('div', { class: 'btnRow' }, el('button', { text: 'Equal heights', onclick: () => { col.sizes = col.parts.map(() => 1 / n); clampCollage(it); changed(); } })),
+      el('p', { class: 'muted small', style: { margin: '8px 0 0' }, text: 'Click a photo in the collage to choose it, then drag to move it inside its space and scroll to zoom. Drag the white lines between photos to change their heights. The space between takes the Fill color at the top of the page.' + (n < 3 ? ' For a third photo, click it in the photo list and choose “Add to the collage”.' : '') }),
+      el('button', { class: 'wide', style: { marginTop: '8px' }, text: 'Undo the collage', title: 'Keep only the first photo here; the others stay in your photo list', onclick: () => {
+        undoable(() => { uncollage(it); clearPosted(post); }); changed();
+      } }));
+  })() : null;
 
   pane.append(...[
     box,
-    el('p', { class: 'sub', text: 'Drag to reposition · scroll to zoom' + (hidden ? ' · hatched edges are hidden in the grid' : '') }),
-    el('div', { class: 'group' }, el('label', null, el('span', { text: 'Zoom' }), zoomLabel), slider,
+    el('p', { class: 'sub', text: (col ? 'Click a photo to choose it · drag to reposition · scroll to zoom · drag the lines to resize' : 'Drag to reposition · scroll to zoom') + (hidden ? ' · hatched edges are hidden in the grid' : '') }),
+    el('div', { class: 'group' }, el('label', null, el('span', { text: col ? `Zoom · photo ${pn + 1}` : 'Zoom' }), zoomLabel), slider,
       el('div', { class: 'btnRow' },
-        el('button', { text: 'Fill tiles', onclick: () => fit('fill') }),
+        el('button', { text: col ? 'Fill its space' : 'Fill tiles', onclick: () => fit('fill') }),
         el('button', { text: 'Show whole photo', onclick: () => fit('whole') }),
         el('button', { text: 'Center', onclick: () => fit('center') })),
       quality),
     photoGroup,
-    many ? null : el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Spread across' }), el('span', { text: count === 1 ? '1 post' : `${it.w} × ${it.h} = ${count} posts` })),
+    many || col ? null : el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Spread across' }), el('span', { text: count === 1 ? '1 post' : `${it.w} × ${it.h} = ${count} posts` })),
       seg('Columns', COLS, it.w, w => setSpan(it, w, it.h)),
       seg('Rows', MAXH, it.h, h => setSpan(it, it.w, h))),
-    frameGroup,
+    col ? collageGroup : frameGroup,
     el('div', { class: 'group' }, el('label', null, el('span', { text: 'Caption' }), capCount), cap),
     tagGroup, tagGrid, collabGroup, placeGroup, optsGroup,
     el('div', { class: 'group btnRow' },
-      el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: post.id, n: at }; $('#filePick').click(); } }),
+      el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: post.id, n: at, part: col ? pn : null }; $('#filePick').click(); } }),
       el('button', { class: 'danger', text: many ? 'Remove whole post' : 'Remove from grid', onclick: () => takeOff(post) })),
     el('p', { class: 'fileInfo', text: `${rec.name} · ${rec.w}×${rec.h}px` + (shot ? `\n${shot}` : ''), style: { whiteSpace: 'pre-line' } }),
     rec.exif.flat ? el('p', { class: 'note bad', text: 'This photo was shot in Adobe RGB and carries no colour profile, so its colours look flatter here and on Instagram than they should. For Instagram, set the camera’s colour space to sRGB.' }) : null].filter(Boolean));
@@ -1841,6 +1993,11 @@ grid.addEventListener('drop', async e => {
   const slide = isSlide(e), files = e.dataTransfer.files.length > 0, source = slide ? selItem() : null, replace = e.shiftKey && !slide;
   const out = source && photosOf(source)[+e.dataTransfer.getData(SLIDE_DRAG)], idx = p.r * COLS + p.c;
   if (slide && (!out || itemAt(p.r, p.c) === source)) return;
+  if (slide && out.collage) {
+    if (itemAt(p.r, p.c)) { toast('Drag a collage to an empty tile to take it out of its post.'); return; }
+    undoable(() => { setPhotos(source, photosOf(source).filter(q => q !== out)); clearPosted(source); const np = newItem(out.imageId, p.r, p.c); setPhotos(np, [out]); state.selected = np.id; });
+    changed(); return;
+  }
   const ids = slide ? [out.imageId] : files ? (await importFiles(await droppedFiles(e.dataTransfer))).map(r => r.id) : draggedIds(e);
   if (!ids.length) { renderAll(); return; }
   const ex = itemAt(p.r, p.c);
@@ -1989,6 +2146,11 @@ async function renderTile(t, cache) {
   const it = t.item, g = geom(it), F = g.F, L = g.L, bg = L ? L.paper : state.bg;
   const c = el('canvas', { width: F.W, height: F.H }), x = c.getContext('2d');
   x.fillStyle = bg; x.fillRect(0, 0, F.W, F.H);
+  if (it.collage) {                     // each photo at full quality, inside its own band
+    const S = collageSlots(it, F);
+    for (let k = 0; k < S.length; k++) { const s = S[k], q = partGeom(it.collage.parts[k], s); await drawPhoto(x, q.im, q.k, s.x + q.x0, s.y + q.y0, s, cache, bg); }
+    return c;
+  }
   if (L && L.back) {                    // a blurred border, made again from the full picture at the size the blur calls for
     const rec = images.get(it.imageId), b = makeBack(await fullPicture(rec), rec.w, rec.h, F, L.sigma, 1);
     x.imageSmoothingQuality = 'high'; x.drawImage(b.canvas, 0, 0, F.W, F.H);
@@ -2050,8 +2212,8 @@ function orderText(order) {
     const parts = t.item.w * t.item.h, rec = images.get(t.item.imageId), n = t.n || i + 1;
     if (t.item.slides) {
       const files = tileFiles(t, n);
-      lines.push(`${pad(n)}.  One post with ${files.length} photos (row ${t.r + 1}, column ${t.c + 1}):`, ...files.map(f => `       ${f.name}    ${images.get(f.tile.item.imageId).name}`));
-    } else lines.push(`${pad(n)}.  ${tileName(t, n)}    ${rec.name}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
+      lines.push(`${pad(n)}.  One post with ${files.length} photos (row ${t.r + 1}, column ${t.c + 1}):`, ...files.map(f => `       ${f.name}    ${photoName(f.tile.item)}`));
+    } else lines.push(`${pad(n)}.  ${tileName(t, n)}    ${photoName(t.item)}${parts > 1 ? ` (piece ${t.j * t.item.w + t.i + 1} of ${parts})` : ''}`);
     const photos = photosOf(t.item), where = postPlace(t.item), extra = [];
     photos.forEach((p, k) => { if (p.tags && p.tags.length) extra.push(`Tag${photos.length > 1 ? ` on slide ${k + 1}` : ''}: ${atNames(p.tags)}`); });
     if (t.item.collab && t.item.collab.length) extra.push(`Collaborators: ${atNames(t.item.collab)}`);
@@ -2076,7 +2238,7 @@ function planJson(order) {
       return {
         n, key: t.key, row: t.r + 1, col: t.c + 1,
         piece: parts > 1 ? { n: t.j * t.item.w + t.i + 1, of: parts } : undefined,
-        photos: tileFiles(t, n).map(f => ({ file: f.name, source: images.get(f.tile.item.imageId).name, tags: f.tile.item.tags || [] })),
+        photos: tileFiles(t, n).map(f => ({ file: f.name, source: photoName(f.tile.item), tags: f.tile.item.tags || [] })),
         caption: t.item.caption || '',
         collaborators: t.item.collab || [],
         location: where && where.name ? { name: where.name, area: where.area || '', from: where.own ? 'typed' : where.plan ? 'plan' : 'gps', lat: where.lat, lon: where.lon } : null,
@@ -2278,7 +2440,8 @@ async function postRun(all) {
 }
 
 // ---------- persistence ----------
-const savedPhoto = ({ imageId, z, cx, cy, frame, tags }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined, tags: tags && tags.length ? [...tags] : undefined });
+const savedPhoto = ({ imageId, z, cx, cy, frame, tags, collage }) => ({ imageId, z, cx, cy, frame: frame ? { ...frame } : undefined, tags: tags && tags.length ? [...tags] : undefined,
+  collage: collage ? { parts: collage.parts.map(({ imageId, z, cx, cy }) => ({ imageId, z, cx, cy })), sizes: [...collage.sizes], gap: collage.gap, edge: collage.edge } : undefined });
 const cleanNames = v => { const r = Array.isArray(v) ? readNames(v.map(String).join(' ')).ok : []; return r.length ? r : undefined; };
 const cleanOpts = o => { if (!o || typeof o !== 'object') return undefined; const r = {}; for (const [k] of OPTS) if (typeof o[k] === 'boolean') r[k] = o[k]; return Object.keys(r).length ? r : undefined; };
 function serialize() {
@@ -2308,7 +2471,20 @@ function applyState(p) {
   state.defaultPlace = typeof p.defaultPlace === 'string' ? p.defaultPlace.slice(0, 100) : '';
   state.skipPosted = p.skipPosted !== false;
   state.items = []; state.selected = null;
-  const photo = raw => ({ imageId: String(raw.imageId), z: clamp(num(raw.z, 1), ZMIN, ZMAX), cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: cleanFrame(raw.frame) || undefined, tags: cleanNames(raw.tags) });
+  // a collage keeps the photos still here; with only one left it is a plain photo again
+  const cleanCollage = c => {
+    if (!c || typeof c !== 'object' || !Array.isArray(c.parts)) return null;
+    const keep = c.parts.map((q, k) => ({ q, s: Array.isArray(c.sizes) ? +c.sizes[k] : NaN })).filter(({ q }) => q && images.has(String(q.imageId))).slice(0, 3);
+    if (keep.length < 2) return keep.length ? { single: String(keep[0].q.imageId) } : null;
+    const sizes = keep.map(({ s }) => Number.isFinite(s) && s > 0 ? s : 1), sum = sizes.reduce((a, b) => a + b, 0);
+    return { parts: keep.map(({ q }) => ({ imageId: String(q.imageId), z: clamp(num(q.z, 1), ZMIN, ZMAX), cx: num(q.cx, 0.5), cy: num(q.cy, 0.5) })),
+      sizes: sizes.map(v => v / sum), gap: int(c.gap, 0, 60, 12), edge: int(c.edge, 0, 60, 0) };
+  };
+  const photo = raw => {
+    const c = cleanCollage(raw.collage), parts = c && c.parts;
+    return { imageId: parts ? parts[0].imageId : c && c.single ? c.single : String(raw.imageId), z: parts || (c && c.single) ? 1 : clamp(num(raw.z, 1), ZMIN, ZMAX),
+      cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: parts ? undefined : cleanFrame(raw.frame) || undefined, tags: cleanNames(raw.tags), collage: parts ? c : undefined };
+  };
   for (const raw of Array.isArray(p.items) ? p.items : []) {
     const list = raw ? [raw, ...(Array.isArray(raw.slides) ? raw.slides : [])].filter(q => q && images.has(String(q.imageId))).slice(0, MAXPHOTOS).map(photo) : [];
     if (!list.length) continue;
@@ -2467,7 +2643,10 @@ function bindUI() {
     if (p.mode === 'cell') placeMany(recs.map(r => r.id), p.index, false);
     else if (p.mode === 'replace') {
       const it = state.items.find(x => x.id === p.itemId);
-      if (it) swapPhoto(photosOf(it)[p.n] || it, recs[0].id, it);
+      const target = it && (photosOf(it)[p.n] || it);
+      if (target && target.collage && target.collage.parts[p.part]) {
+        Object.assign(target.collage.parts[p.part], { imageId: recs[0].id, z: 1, cx: 0.5, cy: 0.5 }); target.imageId = target.collage.parts[0].imageId; clampCollage(target); clearPosted(it);
+      } else if (it) swapPhoto(target, recs[0].id, it);
       changed();
     } else if (p.mode === 'post') {
       const it = state.items.find(x => x.id === p.itemId);
@@ -2522,7 +2701,7 @@ async function init() {
   syncControls(); renderAll(); findPlaces();
   await refreshServer(true); renderAll();
 }
-window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, postOpts, applyResults, knownNames, renameName, exportZip, get server() { return server; } };
+window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, postOpts, applyResults, knownNames, renameName, exportZip, makeCollage, addToCollage, collageSlots, partGeom, get server() { return server; } };
 init();
 })();
 </script>
