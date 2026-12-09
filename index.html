@@ -57,12 +57,22 @@ select{background:var(--panel);border:1px solid var(--line);border-radius:8px;pa
 .menuBody p{font-size:12px;padding:2px 4px}
 
 /* layout */
-main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
-.panel{background:var(--panel);padding:14px;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;min-height:0}
-#library{border-right:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
-#side{border-left:1px solid var(--line)}
+/* The two side panels can be dragged wider or narrower (the strips between them and the grid); --libW and --sideW hold a width set that way. */
+main{display:grid;grid-template-columns:min(var(--libW,clamp(250px,21vw,380px)),42vw) 7px minmax(0,1fr) 7px min(var(--sideW,clamp(340px,40vw,720px)),58vw);min-height:0}
+.panel{background:var(--panel);padding:12px;overflow:hidden;min-height:0;display:flex;flex-direction:column}
+#library{gap:8px;padding:12px 4px 0 12px}
+#side{padding:12px 0 0}
 #stage{overflow:auto;padding:20px 16px 48px;min-height:0}
-.panelHead{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.split{position:relative;cursor:col-resize;touch-action:none;z-index:3}
+.split::after{content:'';position:absolute;top:0;bottom:0;left:3px;width:1px;background:var(--line)}
+.split:hover::after,.split.on::after{left:2px;width:3px;background:var(--accent)}
+#splitL{background:linear-gradient(90deg,var(--panel) 0 3px,var(--bg) 3px)}
+#splitR{background:linear-gradient(90deg,var(--bg) 0 4px,var(--panel) 4px)}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:color-mix(in srgb,var(--muted) 42%,transparent);border-radius:5px;border:2px solid transparent;background-clip:content-box}
+::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--muted) 75%,transparent);border:2px solid transparent;background-clip:content-box}
+.panelHead{display:flex;align-items:baseline;justify-content:space-between;gap:8px;padding-right:8px}
 .panelHead:has(.headBtns){flex-wrap:wrap}
 .headBtns{display:flex;gap:6px;align-items:center;margin-left:auto}
 .headBtns button,#clearMenu summary{white-space:nowrap}
@@ -76,9 +86,12 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .rawSet .row{display:flex;gap:6px}
 .rawSet .row input{flex:1;min-width:0;font-size:12px;padding:5px 7px}
 .rawSet .row button{flex:none;font-size:12px}
-.stageCard{max-width:540px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
+.stageCard{max-width:calc(var(--gridW,468px) + 72px);margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
 .stageHead{margin-bottom:12px}
-.stageHead p{font-size:13px}
+.stageHead p{font-size:12.5px}
+.stageTop{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:2px}
+.stageTop label{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.stageTop input[type=range]{width:88px;margin:0}
 #gridWrap{padding:2px 0}
 .rowTools{display:flex;gap:8px;justify-content:center;margin-top:12px;flex-wrap:wrap}
 .rowTools button{font-size:12.5px;padding:5px 10px}
@@ -87,19 +100,29 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 /* library */
 #libCount{font-weight:400;margin-left:4px}
 #btnSort{font-size:12px;padding:3px 9px}
-.libList{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
-.thumb{position:relative;aspect-ratio:3/4;border-radius:6px;overflow:hidden;background:var(--tile-empty);cursor:grab;border:1px solid var(--line)}
+/* The photo list shows every photo whole, in rows of one height (layoutLibrary sets each card's size), so landscape and portrait are told apart at a glance. */
+.libList{flex:1;min-height:0;overflow-y:auto;scrollbar-gutter:stable;display:flex;flex-wrap:wrap;gap:6px;align-content:flex-start;padding-bottom:12px}
+.libList[hidden]{display:none}
+.thumb{position:relative;flex:none;width:96px;height:96px;border-radius:5px;overflow:hidden;background:var(--tile-empty);cursor:grab;outline:1px solid var(--line);outline-offset:-1px}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
-.thumb .rawTag{position:absolute;right:4px;bottom:4px;background:var(--accent);color:var(--accent-ink);font-size:10px;font-weight:600;padding:1px 6px;border-radius:9px}
-.thumb .usedTag{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;padding:1px 6px;border-radius:9px}
-.thumb .x{position:absolute;right:4px;top:4px;width:20px;height:20px;padding:0;border-radius:50%;border:none;background:rgba(0,0,0,.62);color:#fff;line-height:18px;font-size:14px;opacity:0}
+.thumb.odd img{object-fit:contain}
+.thumb .marks{position:absolute;left:3px;right:3px;bottom:3px;display:flex;flex-wrap:wrap-reverse;gap:2px;pointer-events:none}
+.thumb .rawTag{background:var(--accent);color:var(--accent-ink);font-size:10px;font-weight:600;padding:0 5px;border-radius:9px;pointer-events:auto}
+.thumb .usedTag{background:rgba(0,0,0,.62);color:#fff;font-size:10px;padding:0 5px;border-radius:9px}
+.thumb .x{position:absolute;right:3px;top:3px;width:20px;height:20px;padding:0;border-radius:50%;border:none;background:rgba(0,0,0,.62);color:#fff;line-height:18px;font-size:14px;opacity:0}
 .thumb:hover .x,.thumb .x:focus-visible{opacity:1}
-.thumb .pickNo{position:absolute;left:4px;top:4px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font:600 11px/20px system-ui,sans-serif;text-align:center}
-.thumb.chosen{box-shadow:0 0 0 3px var(--accent)}
-.pickBar{position:sticky;bottom:0;background:var(--panel);border:1px solid var(--accent);border-radius:10px;padding:10px;display:grid;gap:7px;font-size:13px;box-shadow:var(--shadow)}
+.thumb .pickNo{position:absolute;left:3px;top:3px;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:var(--accent);color:var(--accent-ink);font:600 11px/20px system-ui,sans-serif;text-align:center}
+.thumb.inSel{outline:2px dashed var(--accent);outline-offset:-2px}
+.thumb.chosen{outline:3px solid var(--accent);outline-offset:-3px}
+/* What can be done with the photos clicked in the list. It keeps its height whether or not any are chosen, so the list below never jumps under the pointer. */
+.pickBar{border:1px solid var(--line);border-radius:9px;padding:7px 8px;margin-right:8px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;align-content:flex-start;font-size:12.5px;min-height:104px;flex:none}
+.pickBar.on{border-color:var(--accent)}
 .pickBar[hidden]{display:none}
-.pickBar .who{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pickBar .who{flex-basis:100%;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.pickBar button:not(.linkBtn){font-size:12.5px;padding:4px 9px}
+.pickBar p{flex-basis:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
 .empty{border:1.5px dashed var(--line);border-radius:10px;padding:16px 12px;text-align:center;color:var(--muted);font-size:13px}
+#libEmpty{margin-right:8px}
 
 /* grid */
 .grid{position:relative;margin:0 auto;touch-action:none;user-select:none}
@@ -129,7 +152,32 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .msg.info{background:var(--info-bg);color:var(--info-ink)}
 
 /* side panel */
-.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);padding:4px;border-radius:10px;margin-bottom:14px}
+/* The tabs stay put; what is under them scrolls. A wide panel shows the editor in two columns (the photo, and what goes with the post), each scrolling by itself. */
+#pane{flex:1;min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;padding:2px 4px 16px 12px}
+#pane.two{overflow:hidden;padding:0;display:grid;grid-template-columns:var(--edL,310px) minmax(0,1fr)}
+#pane.two>.edCol{min-height:0;overflow-x:hidden;overflow-y:auto;scrollbar-gutter:stable;padding:2px 2px 16px 12px}
+#pane.two>.edCol+.edCol{border-left:1px solid var(--line)}
+#pane.wide{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:18px;align-content:start}
+#pane.wide>.edTop{grid-column:1/-1}
+#pane.wide:not(.two)>.edCol+.edCol{margin-top:10px}
+#pane>.help,#pane>.postWrap{max-width:600px}
+.sec{border-top:1px solid var(--line)}
+.edCol>.sec:first-child{border-top:none}
+#pane:not(.two)>.edCol+.edCol{margin-top:14px}
+.sec>summary{list-style:none;display:flex;align-items:center;gap:8px;padding:9px 2px;cursor:pointer;user-select:none;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;border-radius:4px}
+.sec>summary::-webkit-details-marker{display:none}
+.sec>summary::before{content:'';flex:none;width:0;height:0;border-left:5px solid var(--muted);border-top:4px solid transparent;border-bottom:4px solid transparent;transition:transform .12s}
+.sec[open]>summary::before{transform:rotate(90deg)}
+.sec>summary:hover{color:var(--ink)}
+.secV{margin-left:auto;min-width:0;text-transform:none;letter-spacing:0;font-size:12.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sec[open]>summary .secV:not(.keep){display:none}
+.secBody{padding:0 2px 12px}
+.secBody>.lab{font-size:12.5px;color:var(--muted);margin-bottom:5px}
+.zoomRow{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.zoomRow label{flex:none;font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.zoomRow input{flex:1;min-width:0}
+.zoomRow span{flex:none;width:40px;text-align:right;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.tabs{display:grid;grid-template-columns:1fr 1fr;gap:4px;background:var(--bg);padding:4px;border-radius:10px;margin:0 12px 10px;flex:none}
 .tabs button{border:none;background:none;padding:6px 8px;border-radius:7px;color:var(--muted)}
 .tabs button[aria-selected=true]{background:var(--panel);color:var(--ink);font-weight:600;box-shadow:0 1px 2px rgba(0,0,0,.08)}
 .cropper{position:relative;overflow:hidden;margin:0 auto;cursor:grab;touch-action:none;border-radius:4px;box-shadow:0 0 0 1px var(--line);background:var(--post-bg)}
@@ -207,10 +255,13 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 .strip button[aria-pressed=true]{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent)}
 .strip .no{position:absolute;left:2px;top:2px;min-width:16px;padding:0 4px;border-radius:8px;background:rgba(0,0,0,.64);color:#fff;font:600 10px/16px system-ui,sans-serif;text-align:center;pointer-events:none}
 .group.drop{outline:2px dashed var(--accent);outline-offset:5px;border-radius:4px}
-.tagRow{margin-bottom:8px}
-.tagWho{display:flex;gap:10px;align-items:baseline;font-size:13px;margin-bottom:4px}
-.tagNums{display:flex;flex-wrap:wrap;gap:4px}
-.tagNums button{min-width:30px;padding:3px 0;font-size:12px}
+.tagRow{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;padding:5px 0;border-top:1px solid var(--line)}
+.tagWho{flex:1 1 96px;min-width:0;display:flex;gap:6px;align-items:baseline;font-size:13px}
+.tagWho strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tagWho a{flex:none;font-size:12px;color:var(--accent);text-decoration:none}
+.tagNums{display:flex;flex-wrap:wrap;gap:3px;align-items:center}
+.tagNums button{min-width:26px;padding:2px 0;font-size:12px}
+.tagNums .linkBtn{min-width:0;margin-left:5px}
 .tagNums button[aria-pressed=true]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink);font-weight:600}
 .nameChips{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 .nameChip{font-size:12px;padding:2px 9px;border-radius:12px}
@@ -229,9 +280,10 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 @media (max-width:900px){
   body{overflow:auto;display:block}
   main{display:block}
-  .panel,#stage{overflow:visible}
-  #library,#side{border:none;border-bottom:1px solid var(--line)}
-  .libList{grid-template-columns:repeat(auto-fill,minmax(84px,1fr))}
+  .split{display:none}
+  .panel,#stage,#pane,.libList{overflow:visible}
+  #library,#side{border-bottom:1px solid var(--line);padding:12px}
+  .libList{max-height:none}
 }
 </style>
 <meta name="grid-planner-web" content="1">
@@ -278,20 +330,22 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
   <aside class="panel" id="library">
     <div class="panelHead"><h2>Photos <span id="libCount" class="muted"></span></h2><div class="headBtns"><button id="btnSort" hidden></button>
       <details class="menu" id="clearMenu" hidden><summary title="Remove photos, to start on a new set">Clear</summary><div class="menuBody" id="clearBody"></div></details></div></div>
-    <div id="libList" class="libList"></div>
-    <div id="libEmpty" class="empty">Add photos, or drop them anywhere on this page — a zip from Google Photos works too.<br>Then drag them onto the grid.</div>
-    <button id="btnPlaceAll" class="wide">Place unused photos</button>
     <div id="pickBar" class="pickBar" hidden></div>
+    <div id="libList" class="libList" hidden></div>
+    <div id="libEmpty" class="empty">Add photos, or drop them anywhere on this page — a zip from Google Photos works too.<br>Then drag them onto the grid.</div>
   </aside>
+  <div class="split" id="splitL" role="separator" aria-orientation="vertical" title="Drag to make the photo list wider or narrower. Double-click for the usual width."></div>
 
   <section id="stage">
     <div class="stageCard">
       <div class="stageHead">
-        <h2>Profile grid preview</h2>
+        <div class="stageTop"><h2>Profile grid preview</h2>
+          <label title="How large the grid is drawn here. It changes nothing about the posts.">Size <input type="range" id="gridSize" min="240" max="660" step="4" aria-label="Size of the grid preview"></label></div>
         <p class="muted">Newest post sits top-left. Drag a photo to an empty tile to move it, or onto another photo to put both in one post. Hold Shift to swap them instead.</p>
       </div>
       <div id="gridWrap"><div id="grid" class="grid"></div></div>
       <div class="rowTools">
+        <button id="btnUndo" disabled>Undo</button>
         <button id="btnRowTop">Insert row at top</button>
         <button id="btnCompact">Close empty rows</button>
       </div>
@@ -299,6 +353,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
       <div id="checks"></div>
     </div>
   </section>
+  <div class="split" id="splitR" role="separator" aria-orientation="vertical" title="Drag to make this panel wider or narrower. Double-click for the usual width."></div>
 
   <aside class="panel" id="side">
     <div class="tabs" role="tablist">
@@ -310,7 +365,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 </main>
 
 <input type="file" id="filePick" accept="image/*,.zip,application/zip,application/x-zip-compressed" multiple hidden>
-<input type="file" id="projPick" accept=".json,application/json" hidden>
+<input type="file" id="projPick" accept=".zip,.json,application/zip,application/json" hidden>
 <input type="file" id="editPick" accept="image/jpeg,.jpg,.jpeg" multiple hidden>
 <div id="toast" role="status"></div>
 
@@ -367,6 +422,13 @@ let tab = 'edit', views = [], metrics = { dw: 100, dh: 133 }, pick = null, db = 
 const places = {};                      // place names found for photo GPS: "lat,lon" (4 decimals, about 11 m) -> { name, area }
 const placeFailed = new Set();          // lookups that failed this session; they are tried again the next time the planner opens
 let placeBusy = false;
+// How the window is laid out is kept for this computer, apart from the plan: the width of the two side panels (libW, sideW),
+// the size of the grid preview (gridW) and which parts of the editor are folded open (sec).
+const ui = (() => { try { const v = JSON.parse(localStorage.getItem('gridPlanner.ui')); return v && typeof v === 'object' ? v : {}; } catch (e) { return {}; } })();
+const saveUi = () => { try { localStorage.setItem('gridPlanner.ui', JSON.stringify(ui)); } catch (e) { /* no storage (a private window): it lasts until the page closes */ } };
+if (!ui.sec || typeof ui.sec !== 'object') ui.sec = {};
+const SECTIONS = { frame: false, caption: true, people: true, collab: false, place: false, opts: false };      // open or folded until the user changes it
+const GRID_W = 468, gridW = () => clamp(Number.isFinite(+ui.gridW) && +ui.gridW ? +ui.gridW : GRID_W, 240, 660);
 
 // ---------- helpers ----------
 const $ = s => document.querySelector(s);
@@ -388,7 +450,7 @@ function el(tag, props, ...kids) {
     else if (k in n) n[k] = v;
     else n.setAttribute(k, v);
   }
-  for (const kid of kids.flat()) if (kid != null) n.append(kid);
+  for (const kid of kids.flat(Infinity)) if (kid != null) n.append(kid);
   return n;
 }
 
@@ -558,10 +620,11 @@ function undoable(fn) {
   if (!posts.length && !made.length) return;
   const ids = [...made, ...posts.map(it => it.id)], mine = ([k]) => posts.some(it => k.startsWith(it.id + ':'));
   undo = { posts, ids, after: ids.map(id => now.get(id)), posted: Object.entries(posted).filter(mine), links: Object.entries(links).filter(mine) };
+  $('#btnUndo').disabled = false;       // here, not only at the next redraw: most of what can be undone redraws before it gets here
 }
 function takeOff(it) { undoable(() => removeItem(it)); changed(); toast(`Taken off the grid. ${UNDO_KEY} puts it back.`); }
 function putBack() {
-  const u = undo; undo = null;
+  const u = undo; undo = null; $('#btnUndo').disabled = true;
   if (!u) return false;
   const now = new Map(state.items.map(it => [it.id, JSON.stringify(it)]));
   if (u.ids.some((id, n) => now.get(id) !== u.after[n])) { toast('That post has been changed since, so the move was not undone.'); return true; }
@@ -573,7 +636,7 @@ function putBack() {
   return true;
 }
 function swapPhoto(it, imageId, post = it) {       // a different photo in the same place: the crop starts over, the words stay
-  it.imageId = imageId; it.z = 1; it.cx = it.cy = 0.5; clearPosted(post);
+  it.imageId = imageId; it.z = 1; it.cx = it.cy = 0.5; delete it.collage; clearPosted(post);      // a collage replaced this way is one plain photo again
   if (it.caption || (it.frame && it.frame.note) || (it.tags && it.tags.length)) toast('Photo replaced. What you wrote for it (caption, tags, frame line) was kept — change it if it no longer fits.');
 }
 function placeAt(imageId, idx, allowReplace) {
@@ -586,6 +649,7 @@ function placeAt(imageId, idx, allowReplace) {
   return newItem(imageId, r, c);
 }
 function placeMany(ids, startIdx, replaceFirst) {
+  ids = ids.filter(id => images.has(id));
   const ex = replaceFirst ? itemAt(Math.floor(startIdx / COLS), startIdx % COLS) : null;
   if (ex && ex.slides) { addToPost(ex, ids); changed(); return; }      // dropped on a post that holds several photos: they join it
   let last = null;
@@ -781,10 +845,20 @@ async function lookUpPlace(g) {
   const area = [town, a.state || a.province || a.region || ''].filter(Boolean).join(', ') || a.country || '';
   return { area: String(area).slice(0, 100), v: PLACE_V };
 }
-const placesFound = debounce(() => { if (!busyCount) renderAll(); }, 400);
+// A town name has arrived: only the right panel shows it, so only that is drawn again, and not while something in it is being
+// dragged or typed into (the redraw would cut the drag short and tidy the typing); it is tried again shortly instead.
+const placesFound = debounce(() => {
+  if (busyCount) return;
+  const a = document.activeElement;
+  if (pointerDown || (a && a.matches && a.matches('#pane input, #pane textarea, #pane select'))) { placesFound(); return; }
+  renderSide(); views = views.filter(v => (v.img || v.canvas).isConnected);
+}, 400);
+// How far a photo's GPS is from a spot already looked up, in metres (near enough over these distances).
+const metresTo = (g, key) => { const [lat, lon] = key.split(',').map(Number); return Math.hypot((g.lat - lat) * 111320, (g.lon - lon) * 111320 * Math.cos(g.lat * Math.PI / 180)); };
 async function findPlaces() {            // photos on the grid first, then the rest of the list
   if (placeBusy) return;
   placeBusy = true;
+  let fails = 0;
   try {
     for (;;) {
       const onGrid = new Set(state.items.flatMap(photosOf).map(p => p.imageId));
@@ -792,8 +866,14 @@ async function findPlaces() {            // photos on the grid first, then the r
         .sort((a, b) => onGrid.has(b.id) - onGrid.has(a.id));
       if (!todo.length) break;
       const g = todo[0].exif.gps, key = gpsKey(g);
-      try { places[key] = await lookUpPlace(g); savePlaces(); }
-      catch (e) { placeFailed.add(key); }
+      // photos taken within 300 m of a spot that already has its town share it, so a walk is one lookup, not one for every few steps
+      const close = Object.keys(places).find(k => places[k].area && metresTo(g, k) < 300);
+      if (close) { places[key] = places[close]; savePlaces(); placesFound(); continue; }
+      try { places[key] = await lookUpPlace(g); savePlaces(); fails = 0; }
+      catch (e) {
+        placeFailed.add(key);
+        if (++fails >= 2) { for (const r of todo) placeFailed.add(gpsKey(r.exif.gps)); placesFound(); break; }      // offline, or turned away: the rest wait for the next start
+      }
       placesFound();
       await sleep(1100);
     }
@@ -931,7 +1011,7 @@ function makeBack(src, sw, sh, F, sigma, maxScale) {
 }
 const backs = new WeakMap();            // photo -> the blurred copies last drawn on screen
 function screenBack(rec, F, sigma) {
-  const key = [F.W, F.H, sigma, state.bg].join(':');
+  const key = [F.W, F.H, sigma, rec.blob.type === 'image/jpeg' ? '' : state.bg].join(':');      // a JPEG covers its copy whole, so the fill color changes nothing
   let list = backs.get(rec); if (!list) backs.set(rec, list = new Map());
   let hit = list.get(key);
   if (!hit) { hit = makeBack(rec.prevEl, rec.w, rec.h, F, sigma, 0.3); list.set(key, hit); while (list.size > 3) list.delete(list.keys().next().value); }
@@ -1146,18 +1226,21 @@ function droppedFiles(dt) {
 
 async function importFiles(files) {
   const added = [], failed = [], zipNotes = [], zips = files.filter(isZip);
-  let videos = 0;
+  let videos = 0, project = null;        // a project file (or posting results) among them is opened as one, not read for photos
   const jobs = [];                       // { name, get(): the photo as a File }
   const first = zips.length ? `Opening ${zips[0].name}…` : `Adding ${files.length} photo${files.length > 1 ? 's' : ''}…`;
   await withBusy(first, async say => {
     for (const f of files) {
       if (isVideo(f)) { videos++; continue; }
+      if (/\.json$/i.test(f.name)) { project = project || f; continue; }
       if (!isZip(f)) { jobs.push({ name: f.name, get: async () => f }); continue; }
       if (!canUnzip) { zipNotes.push(`This browser can't open zip files, so ${f.name} was not read. Unzip it first and add the photos inside.`); continue; }
       say(`Opening ${f.name}…`);
       try {
         let found = 0;
-        for (const en of await zipEntries(f)) {
+        const inside = await zipEntries(f);
+        if (inside.some(en => en.name === 'project.json')) { project = project || f; continue; }
+        for (const en of inside) {
           const name = baseName(en.name);
           if (!name || en.name.endsWith('/') || name.startsWith('._') || /(^|\/)__MACOSX\//.test(en.name)) continue;
           if (VIDEO_NAME.test(name)) { videos++; continue; }
@@ -1185,7 +1268,8 @@ async function importFiles(files) {
   if (zips.length && added.length) msgs.unshift(`Added ${added.length} photo${added.length > 1 ? 's' : ''} from ${zips.length > 1 ? `${zips.length} zip files` : zips[0].name}.`);
   if (msgs.length) toast(msgs.join(' '));
   if (added.some(r => r.exif.gps)) findPlaces();
-  return added;
+  if (project) await openProjectFile(project);
+  return added.filter(r => images.get(r.id) === r);       // opening a project clears the photos just added with it
 }
 function removeImage(id) {
   const rec = images.get(id); if (!rec) return;
@@ -1198,7 +1282,7 @@ function removeImage(id) {
   chosen.delete(id);
   URL.revokeObjectURL(rec.fullUrl); if (rec.url !== rec.fullUrl) URL.revokeObjectURL(rec.url);
   if (fullPic.id === id) fullPic = { id: null, el: null };
-  if (undo && undo.posts.flatMap(photosOf).some(p => p.imageId === id)) undo = null;
+  if (undo && undo.posts.flatMap(photosOf).some(p => idsOf(p).includes(id))) undo = null;      // nothing that held this photo, a collage included, can come back
   images.delete(id); dbDelImage(id);
 }
 
@@ -1259,11 +1343,14 @@ async function sha1Hex(blob) {
 async function openRaw(ids) {
   if (!inProgram) return;
   ids = [...new Set(ids)].filter(id => images.has(id)); if (!ids.length) return;
-  const res = await withBusy(`Looking for the RAW file${ids.length > 1 ? 's' : ''}…`, async say => {
-    const photos = [];
-    for (const id of ids) { const rec = images.get(id), cam = cameraBlob(rec); photos.push({ key: id, name: rec.name, size: cam.size, sha1: await sha1Hex(cam), taken: cameraTaken(rec) }); }
-    return askHost({ type: 'raw-open', photos, roots: rawRoots(), folder: rawSet.folder }, say);
-  });
+  let res;
+  try {
+    res = await withBusy(`Looking for the RAW file${ids.length > 1 ? 's' : ''}…`, async say => {
+      const photos = [];
+      for (const id of ids) { const rec = images.get(id); await sureBlob(rec); const cam = cameraBlob(rec); photos.push({ key: id, name: rec.name, size: cam.size, sha1: await sha1Hex(cam), taken: cameraTaken(rec) }); }
+      return askHost({ type: 'raw-open', photos, roots: rawRoots(), folder: rawSet.folder }, say);
+    });
+  } catch (e) { toast('One of those photos could not be read, so its RAW file was not looked for.'); return; }
   const where = rawRoots().join(' or ') || 'the photo folder';
   if (res.error === 'roots') { toast(`Couldn't find ${where}. Is the drive connected? The folder can be changed in the Project menu.`); return; }
   if (res.error === 'folder') { toast('Choose a folder for the RAW copies in the Project menu first.'); return; }
@@ -1285,6 +1372,7 @@ async function openRaw(ids) {
 let rawQueue = Promise.resolve();
 function takeRawFiles(files) {
   rawQueue = rawQueue.then(async () => {
+    while (busyCount) await new Promise(r => setTimeout(r, 300));       // not in the middle of an export, an import or a project being opened
     const newest = new Map();
     for (const f of files) {
       const k = rawKey(f && f.name), job = k && rawSet.jobs[k], t = +(f && f.time) || 0;
@@ -1371,6 +1459,7 @@ function zoomPart(part, slot, z, px, py) {      // (px, py): the point that stay
   clampPart(part, slot);
 }
 const clampCollage = p => { const S = collageSlots(p, fmt()); p.collage.parts.forEach((q, k) => clampPart(q, S[k])); };
+const clampPhoto = p => { if (p.collage) clampCollage(p); else clampItem(p); };      // whichever kind it is, its crop is brought back inside its place
 function uncollage(p) {                  // back to a plain photo: the collage's first photo, with a fresh crop
   p.imageId = p.collage.parts[0].imageId; p.z = 1; p.cx = p.cy = 0.5; delete p.collage;
 }
@@ -1394,7 +1483,10 @@ function makeCollage(ids) {
 function addToCollage(post, p, ids) {
   const c = p.collage, room = 3 - c.parts.length, fresh = [...new Set(ids)].filter(id => images.has(id) && !c.parts.some(q => q.imageId === id)).slice(0, room);
   if (!fresh.length) { toast(room ? 'Those photos are already in the collage.' : 'A collage holds up to 3 photos.'); return; }
-  for (const id of fresh) { lift(id, post); c.parts.push({ imageId: id, z: 1, cx: 0.5, cy: 0.5 }); }
+  const got = fresh.map(id => lift(id, post));       // what each photo carried where it was (caption, tags, collaborators, location) comes along
+  for (const id of fresh) c.parts.push({ imageId: id, z: 1, cx: 0.5, cy: 0.5 });
+  const tags = [...new Set([...(p.tags || []), ...got.flatMap(q => q.tags || [])])].slice(0, MAXNAMES); if (tags.length) p.tags = tags;
+  postWords(post, [post, ...got]);
   c.sizes = c.parts.map(() => 1 / c.parts.length); clampCollage(p); clearPosted(post);
   partSel = { id: p.id, n: c.parts.length - 1 }; chosen.clear(); changed();
 }
@@ -1445,7 +1537,7 @@ function repositionItem(it) { for (const v of views) if (v.itemId === it.id) pos
 const grid = $('#grid');
 function renderGrid() {
   state.rows = Math.max(4, usedRows() + 1);
-  const avail = clamp($('#gridWrap').clientWidth, 240, 468);
+  const avail = clamp($('#gridWrap').clientWidth, 240, gridW());
   const dw = Math.floor((avail - GAP * (COLS - 1)) / COLS), dh = dw / GRID_ASPECT;
   metrics = { dw, dh };
   grid.style.width = dw * COLS + GAP * (COLS - 1) + 'px';
@@ -1490,56 +1582,127 @@ function listedPhotos() {
   dated.sort((a, b) => way * (a.t < b.t ? -1 : a.t > b.t ? 1 : a.rec.name.localeCompare(b.rec.name, undefined, { numeric: true })));
   return [...dated.map(d => d.rec), ...all.filter(rec => !takenAt(rec))];
 }
-function renderLibrary() {
-  const list = $('#libList'); list.replaceChildren();
-  let unused = 0;
-  for (const rec of listedPhotos()) {
-    const used = timesUsed(rec.id);
-    if (!used) unused++;
-    const card = el('div', { class: 'thumb', draggable: true, dataset: { id: rec.id }, title: `${rec.name} · ${rec.w}×${rec.h}\nDrag onto the grid, or double-click to place.\nClick several photos to put them in one post.` },
-      el('img', { src: rec.url, alt: '', draggable: false }),
-      el('span', { class: 'pickNo', hidden: true }),
-      used ? el('span', { class: 'usedTag', text: used > 1 ? `on grid ×${used}` : 'on grid' }) : null,
-      rec.raw && rec.raw.on ? el('span', { class: 'rawTag', text: 'RAW edit', title: `Edited from the RAW file (${rec.raw.file})` }) : null,
-      el('button', { class: 'x', title: 'Remove this photo', text: '×', 'aria-label': 'Remove ' + rec.name, onclick: e => {
-        e.stopPropagation();
-        if (used && !confirm(`"${rec.name}" is on the grid. Remove it from the grid and the photo list?`)) return;
-        removeImage(rec.id); changed();
-      } }));
-    card.addEventListener('dragstart', e => {      // dragging one of several chosen photos brings them all
-      e.dataTransfer.setData('application/x-grid-image', JSON.stringify(chosen.has(rec.id) ? [...chosen] : [rec.id])); e.dataTransfer.effectAllowed = 'copy';
-    });
-    card.addEventListener('click', () => { if (!chosen.delete(rec.id)) chosen.add(rec.id); renderChosen(); });
-    card.addEventListener('dblclick', () => placeMany([rec.id], 0, false));
-    list.append(card);
+// A photo's card is kept from one drawing of the list to the next (libCards), so its picture is not loaded again each time
+// something changes; a photo whose file was swapped (a RAW edit) gets a new card.
+const libCards = new Map();
+function libCard(rec) {
+  const ar = rec.w / rec.h, shape = clamp(ar, 0.45, 2.6);      // a very long or very tall photo gets a card of a milder shape, and shows whole inside it
+  const card = el('div', { class: 'thumb' + (shape === ar ? '' : ' odd'), draggable: true, dataset: { id: rec.id } },
+    el('img', { src: rec.url, alt: '', draggable: false, decoding: 'async' }),
+    el('span', { class: 'pickNo', hidden: true }),
+    el('span', { class: 'marks' }),
+    el('button', { class: 'x', title: 'Remove this photo', text: '×', 'aria-label': 'Remove ' + rec.name, onclick: e => {
+      e.stopPropagation();
+      if (timesUsed(rec.id) && !confirm(`"${rec.name}" is on the grid. Remove it from the grid and the photo list?`)) return;
+      removeImage(rec.id); changed();
+    } }));
+  card.rec = rec; card.ar = shape;
+  card.addEventListener('dragstart', e => {      // dragging one of several chosen photos brings them all
+    e.dataTransfer.setData('application/x-grid-image', JSON.stringify(chosen.has(rec.id) ? [...chosen] : [rec.id])); e.dataTransfer.effectAllowed = 'copy';
+  });
+  card.addEventListener('click', () => { if (!chosen.delete(rec.id)) chosen.add(rec.id); renderChosen(); });
+  card.addEventListener('dblclick', () => {      // a photo not on the grid yet is placed; one that is, is shown there
+    const at = state.items.map(post => ({ post, n: photosOf(post).findIndex(p => idsOf(p).includes(rec.id)) })).find(x => x.n >= 0);
+    if (!at) { placeMany([rec.id], 0, false); return; }
+    const photo = photosOf(at.post)[at.n];
+    state.selected = at.post.id; tab = 'edit'; shown = { post: at.post.id, n: at.n };
+    if (photo.collage) partSel = { id: photo.id, n: photo.collage.parts.findIndex(q => q.imageId === rec.id) };
+    renderAll();
+    const cell = grid.querySelector(`.cell[data-r="${at.post.row}"][data-c="${at.post.col}"]`);
+    if (cell) cell.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  });
+  return card;
+}
+// Rows of one height, each as wide as the list, with every photo in its own shape. A row is closed with or without the next
+// photo, whichever leaves its height nearer the one aimed for; the last row keeps that height and stays ragged.
+const LIB_GAP = 6;
+function layoutLibrary() {
+  const list = $('#libList'), W = list.clientWidth - 1;      // a pixel to spare: the true width may be a fraction less than the whole number reported
+  if (W < 80) return;
+  const aim = clamp(W / 3, 84, window.innerWidth > 900 ? 150 : 104), rows = [];      // smaller where the list sits above the grid instead of beside it
+  let row = [], sum = 0;
+  const close = () => { if (row.length) rows.push({ row, sum, full: true }); row = []; sum = 0; };
+  for (const card of list.children) {
+    if (row.length) {
+      const without = (W - LIB_GAP * (row.length - 1)) / sum, withIt = (W - LIB_GAP * row.length) / (sum + card.ar);
+      if (withIt < aim) {
+        if (aim / withIt > without / aim) { close(); row.push(card); sum = card.ar; }
+        else { row.push(card); sum += card.ar; close(); }
+        continue;
+      }
+    }
+    row.push(card); sum += card.ar;
   }
-  $('#libCount').textContent = images.size ? `${images.size}` : '';
+  if (row.length) rows.push({ row, sum, full: false });
+  for (const r of rows) {
+    const inner = W - LIB_GAP * (r.row.length - 1), h = r.full ? Math.min(inner / r.sum, aim * 1.6) : Math.min(aim, inner / r.sum);
+    let left = inner;
+    r.row.forEach((card, i) => {
+      const w = r.full && i === r.row.length - 1 && h === inner / r.sum ? left : Math.min(left, Math.round(card.ar * h));
+      left -= w; card.style.width = w + 'px'; card.style.height = Math.round(h) + 'px';
+    });
+  }
+}
+function renderLibrary() {
+  const list = $('#libList'), recs = listedPhotos(), sel = selItem(), inSel = new Set(sel ? photosOf(sel).flatMap(idsOf) : []);
+  const use = new Map(); for (const it of state.items) for (const id of photosOf(it).flatMap(idsOf)) use.set(id, (use.get(id) || 0) + 1);
+  for (const [id, card] of libCards) if (images.get(id) !== card.rec) { card.remove(); libCards.delete(id); }
+  let unused = 0, prev = null;
+  for (const rec of recs) {
+    const used = use.get(rec.id) || 0, edit = rec.raw && rec.raw.on;
+    if (!used) unused++;
+    let card = libCards.get(rec.id);
+    if (!card) libCards.set(rec.id, card = libCard(rec));
+    const key = `${used}|${edit ? rec.raw.file : ''}`;
+    if (card.marks !== key) {
+      card.marks = key;
+      card.title = `${rec.name} · ${rec.w}×${rec.h}${used ? ` · on the grid${used > 1 ? ` ${used} times` : ''}` : ''}\nClick to choose it, or drag it onto the grid. Double-click to ${used ? 'show it on the grid' : 'place it'}.`;
+      card.querySelector('.marks').replaceChildren(...[
+        used ? el('span', { class: 'usedTag', text: used > 1 ? `on grid ×${used}` : 'on grid' }) : null,
+        edit ? el('span', { class: 'rawTag', text: 'RAW', title: `Edited from the RAW file (${rec.raw.file})` }) : null].filter(Boolean));
+    }
+    card.classList.toggle('inSel', inSel.has(rec.id));
+    const next = prev ? prev.nextSibling : list.firstChild;
+    if (next !== card) list.insertBefore(card, next);
+    prev = card;
+  }
+  list.hidden = !images.size;
+  $('#libCount').textContent = images.size ? `${images.size}${unused && unused < images.size ? ` · ${unused} unused` : ''}` : '';
+  $('#libCount').title = unused ? `${unused} of these ${images.size} photos ${unused === 1 ? 'is' : 'are'} not on the grid` : '';
   $('#btnSort').hidden = images.size < 2;
   $('#clearMenu').hidden = !images.size; if (!images.size) $('#clearMenu').open = false;
   $('#btnSort').textContent = SORTS[state.sort] || 'Sort by date';
   $('#btnSort').title = state.sort ? `Sorted by the date taken. Click for ${state.sort === 'old' ? 'newest' : 'oldest'} first.` : 'Sort by the date the photos were taken';
   $('#libEmpty').hidden = images.size > 0;
-  $('#btnPlaceAll').hidden = !unused;
-  $('#btnPlaceAll').textContent = `Place ${unused} unused photo${unused > 1 ? 's' : ''}`;
-  renderChosen();
+  layoutLibrary();
+  renderChosen(unused);
 }
-// Marks the photos clicked in the list and offers to group them. The list itself is left standing, so a double-click still lands on its photo.
-function renderChosen() {
+// Marks the photos clicked in the list and offers what can be done with them. The list itself is left standing, and the bar
+// above it keeps its place, so a double-click still lands on its photo.
+let libUnused = 0;
+function renderChosen(unused = libUnused) {
+  libUnused = unused;
+  for (const id of [...chosen]) if (!images.has(id)) chosen.delete(id);
   const ids = [...chosen], post = selItem(), bar = $('#pickBar'), n = ids.length;
   for (const card of $('#libList').children) {
     const at = ids.indexOf(card.dataset.id), no = card.querySelector('.pickNo');
     card.classList.toggle('chosen', at >= 0); no.hidden = at < 0; no.textContent = at + 1;
   }
   const showing = post && photosOf(post)[shownIndex(post)], colTarget = showing && showing.collage && showing.collage.parts.length + n <= 3 ? showing : null;
-  bar.hidden = !n;
+  bar.hidden = !images.size; bar.classList.toggle('on', n > 0);
   bar.replaceChildren(...(n ? [
-    el('div', { class: 'who' }, el('strong', { text: `${n} photo${n > 1 ? 's' : ''} chosen` }), el('button', { class: 'linkBtn', text: 'Clear', onclick: () => { chosen.clear(); renderChosen(); } })),
-    n > 1 ? el('button', { class: 'primary wide', text: 'Make one post', onclick: () => undoable(() => makePost(ids)) }) : null,
-    post && oneTile(post) ? el('button', { class: 'wide', text: 'Add to selected post', onclick: () => { undoable(() => addToPost(post, ids)); chosen.clear(); changed(); } }) : null,
-    n >= 2 && n <= 3 ? el('button', { class: 'wide', text: 'Stack as a collage', title: 'Stack these photos in one post, one above the other, in the order you clicked them', onclick: () => undoable(() => makeCollage(ids)) }) : null,
-    colTarget ? el('button', { class: 'wide', text: 'Add to the collage', title: 'Add to the collage selected on the grid', onclick: () => undoable(() => addToCollage(post, colTarget, ids)) }) : null,
-    inProgram ? el('button', { class: 'wide', text: n > 1 ? `Edit these ${n} in X RAW STUDIO` : 'Edit its RAW in X RAW STUDIO', title: 'Copies the RAW files of these photos into one folder and opens X RAW STUDIO there. The JPEGs you convert come back here in their place.', onclick: () => openRaw(ids) }) : null,
-    n === 1 ? el('p', { class: 'muted small', text: 'Click more photos, in the order people will swipe, to put them in one post — or 2 to 3 photos to stack as a collage.' }) : null].filter(Boolean) : []));
+    el('div', { class: 'who' }, el('strong', { text: `${n} photo${n > 1 ? 's' : ''} chosen` }), el('button', { class: 'linkBtn', text: 'Clear', title: 'Choose none (Esc)', onclick: () => { chosen.clear(); renderChosen(); } })),
+    n > 1 ? el('button', { class: 'primary', text: 'Make one post', title: 'Put these photos in one post, to swipe through in the order you clicked them', onclick: () => undoable(() => makePost(ids)) }) : null,
+    n >= 2 && n <= 3 ? el('button', { text: 'Stack as collage', title: 'Stack these photos in one post, one above the other, in the order you clicked them', onclick: () => undoable(() => makeCollage(ids)) }) : null,
+    post && oneTile(post) ? el('button', { text: 'Add to post', title: 'Add to the post selected on the grid', onclick: () => { undoable(() => addToPost(post, ids)); chosen.clear(); changed(); } }) : null,
+    colTarget ? el('button', { text: 'Add to collage', title: 'Add to the collage selected on the grid', onclick: () => undoable(() => addToCollage(post, colTarget, ids)) }) : null,
+    n === 1 && !timesUsed(ids[0]) ? el('button', { text: 'Place on grid', title: 'Put it on the first free tile (or double-click the photo)', onclick: () => { chosen.clear(); placeMany(ids, 0, false); } }) : null,
+    inProgram ? el('button', { text: 'Edit RAW', title: `Copies the RAW file${n > 1 ? 's' : ''} of ${n > 1 ? 'these photos' : 'this photo'} into one folder and opens X RAW STUDIO there. The JPEG${n > 1 ? 's' : ''} you convert come${n > 1 ? '' : 's'} back here in ${n > 1 ? 'their' : 'its'} place.`, onclick: () => openRaw(ids) }) : null,
+  ] : [
+    el('p', { class: 'muted', text: 'Click photos to choose them, in the order people will swipe: several for one post, or 2 to 3 for a collage. Drag a photo onto the grid, or double-click it.',
+      title: 'Click photos to choose them, in the order people will swipe: several for one post, or 2 to 3 for a collage. Drag a photo onto the grid, or double-click it.' }),
+    unused ? el('button', { text: `Place ${unused} unused photo${unused > 1 ? 's' : ''}`, title: 'Put every photo that is not on the grid yet on a free tile, one post each', onclick: () => placeMany(listedPhotos().map(rec => rec.id).filter(id => !timesUsed(id)), 0, false) }) : null,
+  ]).filter(Boolean));
 }
 
 const sliderFromZ = z => Math.round(1000 * Math.log(z / ZMIN) / Math.log(ZMAX / ZMIN));
@@ -1563,6 +1726,8 @@ function helpEl() {
       el('li', { text: 'A photo that fills one post can carry a frame with its camera details. Select it and pick a style under “Frame with photo details”. The border can be white, black, or a blurred copy of the photo.' }),
       el('li', { text: 'To stack 2 or 3 photos in one post (a collage), click them in the photo list in order and choose “Stack as a collage”. In the editor, click each photo to crop it, and drag the lines between them to change their heights.' }),
       el('li', { text: 'Post in multiples of 3 to keep the rows already on your profile lined up.' }),
+      el('li', { text: 'To change the layout of this window, drag the edge of either side panel, or use “Size” above the grid to fit more rows on screen (double-click either to go back). The headings on the right fold away what you don’t need. All of it is remembered on this computer.' }),
+      el('li', { text: 'Double-click a photo in the list to place it, or to jump to it if it is already on the grid; its post’s photos get a dashed outline in the list. With a post of several photos selected, the left and right arrow keys step through them.' }),
       el('li', { text: 'In a post with several photos, tag someone in many of them at once with the photo numbers under “Who is in which photo”. The Posting order tab has settings for every post (Facebook, comments, likes, a location for posts without GPS) and a list of everyone tagged, to check or rename them.' }),
       el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its town or city as the location, from OpenStreetMap, so its coordinates are sent there to look the town up. Type a place to be more specific.' }),
       inProgram ? el('li', { text: 'To edit a photo from its RAW file, select it and press “Edit RAW…”, or click several in the photo list. Grid Planner copies their RAW files into one folder and opens FUJIFILM X RAW STUDIO there (it converts only while the camera is connected by USB). Save the JPEGs into that folder and each one replaces its camera JPEG here, keeping the crop. The folders are set in the Project menu.' })
@@ -1576,7 +1741,23 @@ function renderEditor(pane) {
   const photos = photosOf(post), at = shownIndex(post), many = photos.length > 1, it = photos[at];      // it: the photo on show, which for most posts is the post itself
   const rec = images.get(it.imageId), g = geom(it), F = g.F;
   const col = it.collage, whole = !!(g.L || col), bw = whole ? F.W : g.Aw, bh = whole ? F.H : g.Ah;      // a framed photo or a collage is edited on its whole post
-  const fe = Math.min(Math.max(200, pane.clientWidth || 300) / bw, clamp(window.innerHeight - 480, 220, 440) / bh);
+  // A wide panel shows the photo with its controls on the left and what goes with the post on the right, each scrolling by itself.
+  // A narrow panel, or a photo spread wide across tiles, shows them one under the other.
+  const paneW = pane.clientWidth, paneH = pane.clientHeight > 260 ? pane.clientHeight : window.innerHeight - 120;
+  const roomy = paneW >= 540 && window.innerWidth > 900, two = roomy && bw / bh <= 1.3, wide = roomy && !two;      // wide: the photo across the top, the rest in two columns under it
+  const top = el('div', { class: 'edTop' }), colA = el('div', { class: 'edCol' }), colB = el('div', { class: 'edCol' });
+  pane.classList.toggle('two', two); pane.classList.toggle('wide', wide);
+  if (two) pane.style.setProperty('--edL', clamp(paneW - 290, 250, 440) + 'px');
+  pane.append(...(two ? [colA, colB] : [top, colA, colB]));
+  const fe = Math.min(Math.max(180, two ? colA.clientWidth - 16 : top.clientWidth - 2) / bw, (two ? clamp(paneH - 290, 220, 620) : clamp(paneH - 250, 220, 480)) / bh);
+  // one part of the right-hand column: a heading that folds it away, with what it holds shown beside the heading while folded
+  const section = (key, title, value, ...kids) => {
+    const open = key in ui.sec ? !!ui.sec[key] : SECTIONS[key];
+    const d = el('details', { class: 'sec', open }, el('summary', null, el('span', { text: title }), value instanceof Node ? value : el('span', { class: 'secV', text: value || '' })), el('div', { class: 'secBody' }, kids));
+    d.addEventListener('toggle', () => { const was = key in ui.sec ? !!ui.sec[key] : SECTIONS[key]; if (d.open !== was) { ui.sec[key] = d.open; saveUi(); } });
+    return d;
+  };
+  const note = (text, ...kids) => el('p', { class: 'muted small', style: { margin: '5px 0 0' } }, text, kids);
   const box = el('div', { class: 'cropper', style: { width: bw * fe + 'px', height: bh * fe + 'px' } });
   attachView(box, it, 0, 0, fe, 'area');
   // a collage: the photo being worked on is outlined, and the lines between photos can be dragged to change their heights
@@ -1611,7 +1792,7 @@ function renderEditor(pane) {
   for (let i = 1; i < it.w; i++) box.append(el('div', { class: 'vline', style: { left: (F.bleed + i * F.tw) * fe + 'px' } }));
   for (let j = 1; j < it.h; j++) box.append(el('div', { class: 'hline', style: { top: j * F.th * fe + 'px' } }));
 
-  const zoomLabel = el('span'), slider = el('input', { type: 'range', min: 0, max: 1000, step: 1 });
+  const zoomLabel = el('span'), slider = el('input', { type: 'range', min: 0, max: 1000, step: 1, 'aria-label': 'Zoom' });
   const quality = el('p', { class: 'note bad' });
   const refresh = () => {
     const z = col ? part.z : it.z, k = col ? partGeom(part, slots[pn]).k : geom(it).k;
@@ -1671,14 +1852,14 @@ function renderEditor(pane) {
   const seg = (label, max, cur, set) => el('div', { class: 'seg' }, el('span', { text: label }),
     el('div', null, Array.from({ length: max }, (_, n) => el('button', { text: n + 1, 'aria-pressed': String(cur === n + 1), onclick: () => { if (cur !== n + 1 && set(n + 1)) changed(); } }))));
   const count = it.w * it.h;
-  const capCount = el('span', { text: `${(post.caption || '').length}/2200` });
+  const capCount = el('span', { class: 'secV keep', text: `${(post.caption || '').length}/2200` });
   const cap = el('textarea', { rows: 3, maxLength: 2200, value: post.caption || '', 'aria-label': 'Caption',
     placeholder: count > 1 ? 'Optional. Used on every piece of this photo.' : many ? 'Optional. One caption for the whole post.' : 'Optional.' });
   cap.addEventListener('input', () => { post.caption = cap.value; capCount.textContent = `${cap.value.length}/2200`; save(); });
 
   // people tagged in the photo on show; collaborators and location for the whole post. All empty unless filled in.
-  const namesGroup = (label, list, set, placeholder, note, showChecks = true) => {
-    const have = list || [];
+  const namesBox = (label, get, set, placeholder, showChecks = true) => {       // get(): the names as they are now, typing since the panel was drawn included
+    const have = get() || [];
     const warn = el('p', { class: 'note bad', hidden: true });
     const input = el('input', { type: 'text', value: atNames(have), placeholder, 'aria-label': label, spellcheck: false, autocomplete: 'off' });
     input.addEventListener('input', () => {
@@ -1686,37 +1867,40 @@ function renderEditor(pane) {
       warn.hidden = !r.bad.length;
       warn.textContent = `${r.bad.map(w => `“${w}”`).join(', ')} ${r.bad.length > 1 ? 'are not Instagram usernames' : 'is not an Instagram username'} (letters, numbers, full stops and underscores only), so ${r.bad.length > 1 ? 'they are' : 'it is'} left out.`;
     });
-    input.addEventListener('change', () => { readNames(input.value).ok.forEach(noteName); renderAll(); });   // typed names are remembered once the box is left
+    input.addEventListener('change', () => { readNames(input.value).ok.forEach(noteName); renderAfterClick(); });   // typed names are remembered once the box is left
     const offer = [...new Set([...planNames(), ...knownNames])].filter(u => !have.includes(u)).slice(0, 8);
-    const add = u => { set([...have, u].slice(0, MAXNAMES)); noteName(u); changed(); };
-    return el('div', { class: 'group' }, el('label', null, el('span', { text: label })), input, warn,
-      showChecks && have.length ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, 'Check: ', have.flatMap(u => [profileLink(u, '@' + u + ' ↗'), ' '])) : null,
-      offer.length && have.length < MAXNAMES ? el('div', { class: 'nameChips' }, offer.map(u => el('button', { class: 'nameChip', text: '+ @' + u, title: `Add @${u}`, onclick: () => add(u) }))) : null,
-      note ? el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: note }) : null);
+    const add = u => { set([...(get() || []).filter(x => x !== u), u].slice(0, MAXNAMES)); noteName(u); changed(); };
+    return [input, warn,
+      showChecks && have.length ? note('Check: ', have.flatMap(u => [profileLink(u, '@' + u + ' ↗'), ' '])) : null,
+      offer.length && have.length < MAXNAMES ? el('div', { class: 'nameChips' }, offer.map(u => el('button', { class: 'nameChip', text: '+ @' + u, title: `Add @${u}`, onclick: () => add(u) }))) : null];
   };
-  const tagGroup = namesGroup(many ? (at ? `People tagged in photo ${at + 1}` : 'People tagged in the cover photo') : 'People tagged', it.tags, v => { it.tags = v; },
-    'Optional. Usernames, such as @name @friend', count > 1 ? 'Tagged on every piece of this photo.' : many ? 'Each photo in the post has its own tags.' : null, !many);
+  const namesText = list => !list || !list.length ? 'None' : list.length > 2 ? `${list.length} people` : atNames(list);
   // a post with several photos: who is tagged in which photo, as photo numbers to click
-  const tagGrid = many && count === 1 ? (() => {
-    const users = [...new Set(photos.flatMap(p => p.tags || []))];
-    if (!users.length) return null;
+  const everyone = [...new Set(photos.flatMap(p => p.tags || []))];
+  const tagGrid = many && count === 1 && everyone.length ? (() => {
     const setTag = (p, u, on) => { const t = (p.tags || []).filter(x => x !== u); p.tags = on ? [...t, u].slice(0, MAXNAMES) : t; if (!p.tags.length) p.tags = undefined; noteName(u); };
-    return el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Who is in which photo' })),
-      users.map(u => el('div', { class: 'tagRow' },
-        el('div', { class: 'tagWho' }, el('strong', { text: '@' + u }), profileLink(u),
-          el('button', { class: 'linkBtn', text: 'All', onclick: () => { photos.forEach(p => setTag(p, u, true)); changed(); } }),
-          el('button', { class: 'linkBtn', text: 'None', onclick: () => { photos.forEach(p => setTag(p, u, false)); changed(); } })),
+    return [el('div', { class: 'lab', style: { margin: '12px 0 5px' }, text: 'Who is in which photo', title: 'Click a photo number to tag or untag that person there. Add someone new in the box above.' }),
+      everyone.map(u => el('div', { class: 'tagRow' },
+        el('div', { class: 'tagWho' }, el('strong', { text: '@' + u, title: '@' + u }), profileLink(u, '↗')),
         el('div', { class: 'tagNums' }, photos.map((p, n) => {
           const on = (p.tags || []).includes(u);
           return el('button', { text: n + 1, 'aria-pressed': String(on), title: `${on ? 'Untag' : 'Tag'} @${u} in photo ${n + 1}`, onclick: () => { setTag(p, u, !on); changed(); } });
-        })))),
-      el('p', { class: 'muted small', style: { margin: '2px 0 0' }, text: 'Click a photo number to tag or untag that person there. Add someone new in the box above.' }));
+        }),
+          el('button', { class: 'linkBtn', text: 'All', title: `Tag @${u} in every photo`, onclick: () => { photos.forEach(p => setTag(p, u, true)); changed(); } }),
+          el('button', { class: 'linkBtn', text: 'None', title: `Untag @${u} everywhere in this post`, onclick: () => { photos.forEach(p => setTag(p, u, false)); changed(); } }))))];
   })() : null;
-  const collabGroup = namesGroup('Collaborators', post.collab, v => { post.collab = v; }, 'Optional. Usernames to invite, such as @name',
-    'Each one gets an invite; once they accept, the post shows on their profile too.' + (count > 1 ? ' Used on every piece of this photo.' : ''));
+  const peopleSec = section('people', 'People tagged', namesText(everyone),
+    many ? el('div', { class: 'lab', text: at ? `In photo ${at + 1} of ${photos.length}` : `In the cover photo (1 of ${photos.length})` }) : null,
+    namesBox(many ? (at ? `People tagged in photo ${at + 1}` : 'People tagged in the cover photo') : 'People tagged', () => it.tags, v => { it.tags = v; }, 'Usernames, such as @name @friend', !many),
+    count > 1 ? note('Tagged on every piece of this photo.') : null,
+    tagGrid);
+  const collabSec = section('collab', 'Collaborators', namesText(post.collab),
+    namesBox('Collaborators', () => post.collab, v => { post.collab = v; }, 'Usernames to invite, such as @name'),
+    note('Each one gets an invite; once they accept, the post shows on their profile too.' + (count > 1 ? ' Used on every piece of this photo.' : '')));
   const opts = postOpts(post), ownOpts = !!(post.opts && Object.keys(post.opts).length);
-  const optsGroup = el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Posting options' })),
-    el('div', { class: 'checks one' }, OPTS.map(([k, label]) => {
+  const OPT_SHORT = { fb: 'Facebook', noComments: 'Comments off', hideLikes: 'Likes hidden' };
+  const optsSec = section('opts', 'Posting options', OPTS.filter(([k]) => opts[k]).map(([k]) => OPT_SHORT[k]).join(' · ') || 'None on',
+    el('div', { class: 'checks one', style: { marginTop: '0' } }, OPTS.map(([k, label]) => {
       const cb = el('input', { type: 'checkbox', checked: opts[k] });
       cb.addEventListener('change', () => {
         const o = { ...(post.opts || {}) };
@@ -1730,19 +1914,19 @@ function renderEditor(pane) {
       count > 1 ? ' Used on every piece of this photo.' : ''));
   const where = postPlace(post), gps = hasGps(post);
   const placeIn = el('input', { type: 'text', maxLength: 100, value: where ? where.name : '', 'aria-label': 'Location', autocomplete: 'off',
-    placeholder: where && where.waiting ? 'Looking up the town…' : 'Optional. The place, as Instagram lists it' });
-  placeIn.addEventListener('input', () => { post.place = placeIn.value; save(); });
+    placeholder: where && where.waiting ? 'Looking up the town…' : 'The place, as Instagram lists it' });
+  placeIn.addEventListener('input', () => { post.place = placeIn.value; save(); placeSec.querySelector('.secV').textContent = placeIn.value.trim() || 'None'; });
   const fallback = gps || !!state.defaultPlace.trim();
   const useGps = el('button', { class: 'linkBtn', text: gps ? 'Use the photo’s GPS' : 'Use the plan’s location', onclick: () => { delete post.place; changed(); } });
   const placeNote = typeof post.place === 'string'
-    ? (fallback ? el('p', { class: 'muted small', style: { margin: '4px 0 0' } }, post.place.trim() ? 'Typed by you. ' : 'No location. ', useGps) : null)
+    ? (fallback ? note(post.place.trim() ? 'Typed by you. ' : 'No location. ', useGps) : null)
     : !where ? null
-    : where.plan ? el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: 'The plan’s location for posts without GPS (Posting order tab). Type over it for this post, or clear it to post without a location.' })
-    : el('p', { class: 'muted small', style: { margin: '4px 0 0' }, text: where.waiting ? 'This photo carries GPS; its town is being looked up on OpenStreetMap.'
+    : where.plan ? note('The plan’s location for posts without GPS (Posting order tab). Type over it for this post, or clear it to post without a location.')
+    : note(where.waiting ? 'This photo carries GPS; its town is being looked up on OpenStreetMap.'
       : where.failed ? 'The town for this photo’s GPS could not be looked up (offline?). It is tried again the next time the planner opens; you can type a place meanwhile.'
       : !where.name ? 'OpenStreetMap lists no town at this photo’s GPS. Type a place if you want one.'
-      : 'The town or city from the photo’s GPS (OpenStreetMap). Type over it for a more specific place, or clear it to post without a location.' });
-  const placeGroup = el('div', { class: 'group' }, el('label', null, el('span', { text: 'Location' })), placeIn, placeNote);
+      : 'The town or city from the photo’s GPS (OpenStreetMap). Type over it for a more specific place, or clear it to post without a location.');
+  const placeSec = section('place', 'Location', where && where.waiting ? 'Looking up…' : (where && where.name) || 'None', placeIn, placeNote);
 
   // the photos in this post, in swipe order
   const photoGroup = el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Photos in this post' }), el('span', { text: many ? `${at + 1} of ${photos.length}` : '1' })));
@@ -1755,13 +1939,14 @@ function renderEditor(pane) {
         b.addEventListener('dragstart', e => { e.dataTransfer.setData(SLIDE_DRAG, String(n)); e.dataTransfer.effectAllowed = 'all'; });
         return b;
       })),
-      el('div', { class: 'btnRow', style: { marginBottom: '6px' } },
-        el('button', { text: '← Earlier', disabled: at === 0, onclick: () => movePhoto(post, at, at - 1) }),
-        el('button', { text: 'Later →', disabled: at === photos.length - 1, onclick: () => movePhoto(post, at, at + 1) }),
-        el('button', { text: 'Take out', title: 'Take this photo out of the post', onclick: () => {
+      el('div', { class: 'btnRow' },
+        el('button', { text: '←', 'aria-label': 'Move earlier', title: 'Move this photo one place earlier in the post', style: { flex: '0 1 44px' }, disabled: at === 0, onclick: () => movePhoto(post, at, at - 1) }),
+        el('button', { text: '→', 'aria-label': 'Move later', title: 'Move this photo one place later in the post', style: { flex: '0 1 44px' }, disabled: at === photos.length - 1, onclick: () => movePhoto(post, at, at + 1) }),
+        el('button', { text: 'Take out', title: 'Take this photo out of the post; it stays in your photo list', onclick: () => {
           undoable(() => { setPhotos(post, photos.filter(p => p !== it)); clearPosted(post); }); shown = { post: post.id, n: at }; changed(); toast('Taken out of the post. It is still in your photo list.');
-        } })));
-    photoGroup.append(el('button', { class: 'wide', text: 'Add photos to this post…', disabled: photos.length >= MAXPHOTOS, onclick: () => { pick = { mode: 'post', itemId: post.id }; $('#filePick').click(); } }));
+        } }),
+        el('button', { text: 'Add…', title: 'Add photos from this computer to this post. Photos already in the list: drag them here, or onto the post on the grid.', disabled: photos.length >= MAXPHOTOS, onclick: () => { pick = { mode: 'post', itemId: post.id }; $('#filePick').click(); } })));
+    else photoGroup.append(el('button', { class: 'wide', text: 'Add photos to this post…', title: 'Add photos from this computer to this post. Photos already in the list: drag them here, or onto the post on the grid.', onclick: () => { pick = { mode: 'post', itemId: post.id }; $('#filePick').click(); } }));
     const ours = e => isOurDrag(e) || (many && e.dataTransfer && e.dataTransfer.types.includes(SLIDE_DRAG));
     photoGroup.addEventListener('dragover', e => { if (ours(e)) { e.preventDefault(); photoGroup.classList.add('drop'); } });
     photoGroup.addEventListener('dragleave', e => { if (!photoGroup.contains(e.relatedTarget)) photoGroup.classList.remove('drop'); });
@@ -1778,7 +1963,7 @@ function renderEditor(pane) {
 
   // frame with the photo's details in the margin (photos that fill one post only)
   const info = shotInfo(rec), fr = framed(it) ? it.frame : null;
-  const frameGroup = el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Frame with photo details' })));
+  const frameGroup = el('div');
   if (count > 1) frameGroup.append(el('p', { class: 'muted small', text: 'A frame goes on a photo that fills one post. Set Columns and Rows to 1 to add one.' }));
   else {
     const styleSel = el('select', { 'aria-label': 'Frame style' }, el('option', { value: '', text: 'No frame' }), Object.entries(FRAMES).map(([key, label]) => el('option', { value: key, text: label })));
@@ -1853,30 +2038,32 @@ function renderEditor(pane) {
           undoable(() => { dropPart(it, pn); clearPosted(post); }); partSel = { id: it.id, n: Math.max(0, pn - 1) }; changed();
         } })),
       gapSlider('Between', 'gap'), gapSlider('Edges', 'edge'),
-      el('div', { class: 'btnRow' }, el('button', { text: 'Equal heights', onclick: () => { col.sizes = col.parts.map(() => 1 / n); clampCollage(it); changed(); } })),
-      el('p', { class: 'muted small', style: { margin: '8px 0 0' }, text: 'Click a photo in the collage to choose it, then drag to move it inside its space and scroll to zoom. Drag the white lines between photos to change their heights. The space between takes the Fill color at the top of the page.' + (n < 3 ? ' For a third photo, click it in the photo list and choose “Add to the collage”.' : '') }),
-      el('button', { class: 'wide', style: { marginTop: '8px' }, text: 'Undo the collage', title: 'Keep only the first photo here; the others stay in your photo list', onclick: () => {
-        undoable(() => { uncollage(it); clearPosted(post); }); changed();
-      } }));
+      el('div', { class: 'btnRow' },
+        el('button', { text: 'Equal heights', onclick: () => { col.sizes = col.parts.map(() => 1 / n); clampCollage(it); changed(); } }),
+        el('button', { text: 'Undo the collage', title: 'Keep only the first photo here; the others stay in your photo list', onclick: () => { undoable(() => { uncollage(it); clearPosted(post); }); changed(); } })),
+      note('The space between the photos takes the Fill color at the top of the page.' + (n < 3 ? ' For a third photo, click it in the photo list and choose “Add to collage”.' : '')));
   })() : null;
 
   const vrec = images.get(col ? part.imageId : it.imageId);      // the photo the buttons below work on: in a collage, the one chosen
-  pane.append(...[
-    box,
-    el('p', { class: 'sub', text: (col ? 'Click a photo to choose it · drag to reposition · scroll to zoom · drag the lines to resize' : 'Drag to reposition · scroll to zoom') + (hidden ? ' · hatched edges are hidden in the grid' : '') }),
-    el('div', { class: 'group' }, el('label', null, el('span', { text: col ? `Zoom · photo ${pn + 1}` : 'Zoom' }), zoomLabel), slider,
+  (two ? colA : top).append(box,
+    el('p', { class: 'sub', text: (col ? 'Click a photo to choose it · drag to reposition · scroll to zoom · drag the lines to resize' : 'Drag to reposition · scroll to zoom') + (hidden ? ' · hatched edges are hidden in the grid' : '') }));
+  colA.append(...[
+    el('div', { class: 'group', style: { marginTop: '10px' } },
+      el('div', { class: 'zoomRow' }, el('label', { text: col ? `Zoom · photo ${pn + 1}` : 'Zoom' }), slider, zoomLabel),
       el('div', { class: 'btnRow' },
-        el('button', { text: col ? 'Fill its space' : 'Fill tiles', onclick: () => fit('fill') }),
-        el('button', { text: 'Show whole photo', onclick: () => fit('whole') }),
+        el('button', { text: col ? 'Fill its space' : 'Fill tiles', title: 'Zoom so the photo just covers its place', onclick: () => fit('fill') }),
+        el('button', { text: 'Whole photo', title: 'Zoom out until the whole photo shows; the Fill color takes the space left over', onclick: () => fit('whole') }),
         el('button', { text: 'Center', onclick: () => fit('center') })),
       quality),
     photoGroup,
     many || col ? null : el('div', { class: 'group' }, el('div', { class: 'lab' }, el('span', { text: 'Spread across' }), el('span', { text: count === 1 ? '1 post' : `${it.w} × ${it.h} = ${count} posts` })),
       seg('Columns', COLS, it.w, w => setSpan(it, w, it.h)),
       seg('Rows', MAXH, it.h, h => setSpan(it, it.w, h))),
-    col ? collageGroup : frameGroup,
-    el('div', { class: 'group' }, el('label', null, el('span', { text: 'Caption' }), capCount), cap),
-    tagGroup, tagGrid, collabGroup, placeGroup, optsGroup,
+    collageGroup].filter(Boolean));
+  colB.append(...[
+    col ? null : section('frame', 'Frame with photo details', count > 1 ? 'Not on a split photo' : fr ? FRAMES[fr.style] : 'None', frameGroup),
+    section('caption', 'Caption', capCount, cap),
+    peopleSec, collabSec, placeSec, optsSec,
     el('div', { class: 'group btnRow' },
       inProgram ? el('button', { text: 'Edit RAW…', title: 'Open this photo’s RAW file in X RAW STUDIO. The JPEG you convert there replaces this one, keeping the crop.', onclick: () => openRaw([vrec.id]) }) : null,
       vrec.raw ? el('button', { text: vrec.raw.on ? 'Use camera JPEG' : 'Use RAW edit', title: vrec.raw.on ? 'Go back to the JPEG from the camera. The RAW edit is kept.' : `Use the edit made from the RAW file (${vrec.raw.file})`, onclick: () => flipVersion(vrec.id) }) : null,
@@ -1904,6 +2091,7 @@ async function saveTile(t, n, btn) {     // one file, or one per photo for a pos
     await (many ? withBusy(`Saving ${files.length} photos…`, job) : job());
     toast(many ? `Saved ${files.length} photos to your downloads, ${files[0].name} to ${files[files.length - 1].name}.${inProgram ? '' : ' If only the first one arrives, allow several downloads when the browser asks.'}` : `Saved ${files[0].name} to your downloads.`);
   } catch (e) { toast('Could not render that tile.'); }
+  fullPic = { id: null, el: null };
   btn.disabled = false;
 }
 
@@ -1932,7 +2120,7 @@ function handCard(order) {
         el('div', { class: 't2', text: `Row ${t.r + 1}, column ${t.c + 1}` + (parts > 1 ? ` · piece ${t.j * t.item.w + t.i + 1} of ${parts}` : many ? ` · ${files.length} photos` : '') }),
         el('div', { class: 't2', text: rec.name, title: rec.name }))),
     cap ? el('div', { class: 'handCap', text: cap }) : el('p', { class: 'muted small', text: 'No caption on this photo. Add one on the “Edit photo” tab if you want it.' }),
-    extras.length ? el('p', { class: 'small', style: { margin: '0 0 8px', whiteSpace: 'pre-line' }, text: extras.join('\n') }) : null,
+    extras.length ? el('p', { class: 'small', style: { margin: '0 0 8px', whiteSpace: 'pre-line' }, text: extras.join('\n') }) : '',      // not null: append() would write the word
     el('div', { class: 'btnRow' }, save, copy, mark));
   if (order.some((x, i) => i > idx && state.posted[x.key])) box.append(el('div', { class: 'msg warn', text: 'A later post is ticked while this one is not, so your profile may not end up matching this layout.' }));
   box.append(el('details', null, el('summary', { text: 'How to post it' }), el('ol', null,
@@ -1953,7 +2141,7 @@ function planBox() {
   const d = state.postDefaults;
   const place = el('input', { type: 'text', maxLength: 100, value: state.defaultPlace, 'aria-label': 'Location for posts without GPS', autocomplete: 'off', placeholder: 'Optional. A town or place, as Instagram lists it' });
   place.addEventListener('input', () => { state.defaultPlace = place.value; save(); });
-  place.addEventListener('change', () => renderAll());
+  place.addEventListener('change', renderAfterClick);
   return el('div', { class: 'planBox' }, el('h3', { text: 'For every post' }),
     el('div', { class: 'checks one' }, OPTS.map(([k, label]) => {
       const cb = el('input', { type: 'checkbox', checked: !!d[k] });
@@ -2044,15 +2232,19 @@ function renderPosting(pane) {
 const FOCUSABLE = 'button, input, select, textarea, summary';
 let paneKey = '';
 function renderSide() {
-  const pane = $('#pane'), a = document.activeElement, key = tab + ':' + state.selected;
+  const pane = $('#pane'), a = document.activeElement, key = tab + ':' + state.selected, was = paneKey;
   const at = key === paneKey && pane.contains(a) ? [...pane.querySelectorAll(FOCUSABLE)].indexOf(a) : -1;
   let caret = null;
   if (at >= 0) { try { if (a.selectionStart != null) caret = [a.selectionStart, a.selectionEnd]; } catch (e) { /* this kind of field has no typing position */ } }
   paneKey = key;
-  pane.replaceChildren();
+  const top = [pane, ...pane.querySelectorAll('.edCol')].map(n => n.scrollTop);      // each part stays scrolled where it was
+  const page = document.scrollingElement, pageTop = page ? page.scrollTop : 0;       // and so does the page, where a narrow window makes it the thing that scrolls
+  pane.replaceChildren(); pane.className = '';
   $('#tabEdit').setAttribute('aria-selected', String(tab === 'edit'));
   $('#tabPost').setAttribute('aria-selected', String(tab === 'post'));
-  if (tab === 'edit') renderEditor(pane); else renderPosting(pane);
+  if (tab === 'edit') renderEditor(pane); else { const wrap = el('div', { class: 'postWrap' }); pane.append(wrap); renderPosting(wrap); }
+  if (key === was) [pane, ...pane.querySelectorAll('.edCol')].forEach((n, i) => { if (top[i]) n.scrollTop = top[i]; });
+  if (page && page.scrollTop !== pageTop) page.scrollTop = pageTop;
   const now = at >= 0 ? pane.querySelectorAll(FOCUSABLE)[at] : null;
   if (now && now.tagName === a.tagName && now.type === a.type && !now.disabled) {
     now.focus({ preventScroll: true });
@@ -2063,9 +2255,18 @@ function renderAll() {
   renderLibrary(); renderGrid(); renderSide();
   views = views.filter(v => (v.img || v.canvas).isConnected);
   $('#btnZip').disabled = !state.items.length;
+  $('#btnUndo').disabled = !undo;
   $('#formatHint').textContent = HINTS[state.format];
 }
 function changed() { renderAll(); save(); }
+// A field that redraws the panel when it is left would swallow the click that took the pointer out of it: the button being
+// clicked is replaced before the click lands on it. So while a mouse button is down, that redraw waits for the click to be delivered.
+let pointerDown = false;
+function renderAfterClick() {
+  if (!pointerDown) { setTimeout(renderAll, 0); return; }      // left with Tab: by then the next control has the keyboard, and keeps it
+  const later = () => { window.removeEventListener('pointerup', later, true); window.removeEventListener('pointercancel', later, true); setTimeout(renderAll, 0); };
+  window.addEventListener('pointerup', later, true); window.addEventListener('pointercancel', later, true);
+}
 
 // ---------- grid interaction ----------
 let drag = null, ghost = null, suppressClick = false, dropCell = null;
@@ -2122,7 +2323,7 @@ grid.addEventListener('click', e => {
 });
 $('#stage').addEventListener('pointerdown', e => {
   // composedPath, not closest(): selecting a photo re-renders the grid, which detaches e.target before this runs
-  if (e.composedPath().some(n => n === grid || (n.matches && n.matches('button, #checks')))) return;
+  if (e.composedPath().some(n => n === grid || (n.matches && n.matches('button, input, label, #checks')))) return;
   if (state.selected) { state.selected = null; renderAll(); }
 });
 
@@ -2154,7 +2355,11 @@ grid.addEventListener('drop', async e => {
   if (slide && (!out || itemAt(p.r, p.c) === source)) return;
   if (slide && out.collage) {
     if (itemAt(p.r, p.c)) { toast('Drag a collage to an empty tile to take it out of its post.'); return; }
-    undoable(() => { setPhotos(source, photosOf(source).filter(q => q !== out)); clearPosted(source); const np = newItem(out.imageId, p.r, p.c); setPhotos(np, [out]); state.selected = np.id; });
+    undoable(() => {
+      const moved = { ...out };       // copied first: when it is the cover, the post itself is about to take the next photo's values
+      setPhotos(source, photosOf(source).filter(q => q !== out)); clearPosted(source);
+      const np = newItem(moved.imageId, p.r, p.c); setPhotos(np, [moved]); state.selected = np.id;
+    });
     changed(); return;
   }
   const ids = slide ? [out.imageId] : files ? (await importFiles(await droppedFiles(e.dataTransfer))).map(r => r.id) : draggedIds(e);
@@ -2177,6 +2382,7 @@ window.addEventListener('drop', async e => {
   if (has && !busyCount) { const got = droppedFiles(e.dataTransfer); await importFiles(await got); renderAll(); }
 });
 window.addEventListener('paste', async e => {
+  if (e.target && e.target.closest && e.target.closest('input, textarea')) return;      // text going into a field, even when the clipboard holds a picture as well
   const files = [...(e.clipboardData ? e.clipboardData.files : [])].filter(f => f.type.startsWith('image/'));
   if (files.length && !busyCount) { await importFiles(files); renderAll(); }
 });
@@ -2189,7 +2395,9 @@ window.addEventListener('paste', async e => {
 let fullPic = { id: null, el: null };
 async function fullPicture(rec) {
   if (fullPic.id === rec.id) return fullPic.el;
-  const pic = await loadImg(rec.fullUrl);
+  let pic;
+  try { pic = await loadImg(rec.fullUrl); }
+  catch (e) { if (!await storedCopy(rec)) throw e; pic = await loadImg(rec.fullUrl); }      // the file it came from has gone: the planner's own copy serves
   fullPic = { id: rec.id, el: pic };
   return pic;
 }
@@ -2333,12 +2541,12 @@ async function makeZip(files) {           // stored (uncompressed) zip — JPEGs
   const date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
   let offset = 0, cdSize = 0;
   for (const f of files) {
-    const data = new Uint8Array(await f.blob.arrayBuffer()), name = enc.encode(f.name), crc = crc32(data);
+    const data = new Uint8Array(await f.blob.arrayBuffer()), name = enc.encode(f.name), crc = crc32(data);      // read for its checksum only: the zip is put together from the files themselves
     const lh = new DataView(new ArrayBuffer(30));
     lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true);
     lh.setUint16(10, time, true); lh.setUint16(12, date, true); lh.setUint32(14, crc, true);
     lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, name.length, true);
-    parts.push(lh.buffer, name, data);
+    parts.push(lh.buffer, name, f.blob);
     const ch = new DataView(new ArrayBuffer(46));
     ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
     ch.setUint16(12, time, true); ch.setUint16(14, date, true); ch.setUint32(16, crc, true);
@@ -2425,6 +2633,7 @@ async function exportZip() {
     });
     toast(`Saved ${order.length} post${order.length > 1 ? 's' : ''}.` + (left ? ` ${left} already posted ${left > 1 ? 'were' : 'was'} left out; the rest keep their numbers.` : ' Put them up starting with post-01.'));
   } catch (e) { console.error(e); toast('Export failed — one of the photos could not be rendered.'); }
+  fullPic = { id: null, el: null };
   btn.textContent = label; btn.disabled = !state.items.length;
 }
 
@@ -2645,14 +2854,16 @@ function applyState(p) {
       cx: num(raw.cx, 0.5), cy: num(raw.cy, 0.5), frame: parts ? undefined : cleanFrame(raw.frame) || undefined, tags: cleanNames(raw.tags), collage: parts ? c : undefined };
   };
   for (const raw of Array.isArray(p.items) ? p.items : []) {
-    const list = raw ? [raw, ...(Array.isArray(raw.slides) ? raw.slides : [])].filter(q => q && images.has(String(q.imageId))).slice(0, MAXPHOTOS).map(photo) : [];
+    // a photo whose picture is gone is left out; a collage stays while any of its photos is still here
+    const here = q => q && (images.has(String(q.imageId)) || !!(q.collage && Array.isArray(q.collage.parts) && q.collage.parts.some(part => part && images.has(String(part.imageId)))));
+    const list = raw ? [raw, ...(Array.isArray(raw.slides) ? raw.slides : [])].filter(here).slice(0, MAXPHOTOS).map(photo).filter(q => images.has(q.imageId)) : [];
     if (!list.length) continue;
     const w = int(raw.w, 1, COLS, 1), h = int(raw.h, 1, MAXH, 1);
     const it = { id: String(raw.id || uid()), w, h, col: int(raw.col, 0, COLS - w, 0), row: int(raw.row, 0, 500, 0), caption: String(raw.caption || '').slice(0, 2200),
       collab: cleanNames(raw.collab), place: typeof raw.place === 'string' ? raw.place.slice(0, 100) : undefined, opts: cleanOpts(raw.opts), ...list[0] };
     if (list.length > 1 && oneTile(it)) it.slides = list.slice(1).map(q => ({ id: uid(), w: 1, h: 1, ...q }));
     if (overlapping(it.row, it.col, w, h, it.id).length) continue;
-    photosOf(it).forEach(clampItem); state.items.push(it);
+    photosOf(it).forEach(clampPhoto); state.items.push(it);
   }
   const keys = new Set(tiles().map(t => t.key)); state.posted = {}; state.links = {};
   for (const k of Object.keys(p.posted && typeof p.posted === 'object' ? p.posted : {})) if (keys.has(k)) state.posted[k] = true;
@@ -2714,8 +2925,8 @@ const fullyPosted = it => { for (let j = 0; j < it.h; j++) for (let i = 0; i < i
 function fillClearMenu() {
   const menu = $('#clearMenu'), s = n => n === 1 ? '' : 's';
   const unused = [...images.keys()].filter(id => !timesUsed(id));
-  const done = state.items.filter(fullyPosted), keepIds = new Set(state.items.filter(it => !done.includes(it)).flatMap(it => photosOf(it).map(p => p.imageId)));
-  const donePhotos = [...new Set(done.flatMap(it => photosOf(it).map(p => p.imageId)))].filter(id => !keepIds.has(id));
+  const done = state.items.filter(fullyPosted), keepIds = new Set(state.items.filter(it => !done.includes(it)).flatMap(it => photosOf(it).flatMap(idsOf)));      // every photo of a collage counts
+  const donePhotos = [...new Set(done.flatMap(it => photosOf(it).flatMap(idsOf)))].filter(id => !keepIds.has(id));
   const act = (question, fn, msg) => () => { menu.open = false; if (!confirm(question + '\n\nThis cannot be undone. Your plan settings and saved usernames stay.')) return; fn(); undo = null; changed(); toast(msg); };
   $('#clearBody').replaceChildren(...[
     el('button', { text: `Photos not on the grid (${unused.length})`, disabled: !unused.length,
@@ -2740,24 +2951,82 @@ function dataURLToBlob(s) {
   for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
   return new Blob([u8], { type: m[1] });
 }
+// A photo is read from the file it was picked from until the planner next starts. If that file has gone since (a drive unplugged,
+// a zip deleted), the copy in the planner's own storage takes its place. False if there is no such copy.
+async function storedCopy(rec) {
+  if (!db) return false;
+  try {
+    const r = await idbReq(idbStore('images', 'readonly').get(rec.id));
+    if (!r || !(r.blob instanceof Blob)) return false;
+    const same = rec.url === rec.fullUrl;
+    URL.revokeObjectURL(rec.fullUrl); rec.blob = r.blob; rec.fullUrl = URL.createObjectURL(r.blob); if (same) rec.url = rec.fullUrl;
+    if (rec.raw && r.raw && r.raw.other instanceof Blob) rec.raw.other = r.raw.other;
+    return true;
+  } catch (e) { return false; }
+}
+async function sureBlob(rec) {          // the photo's file, after making sure it can still be read
+  try { await rec.blob.slice(0, 1).arrayBuffer(); if (rec.raw) await rec.raw.other.slice(0, 1).arrayBuffer(); } catch (e) { await storedCopy(rec); }
+  return rec.blob;
+}
+// The project file is a zip: project.json (the plan, and which file is which photo) and the photos as they were added, with the
+// other version of any photo that has a RAW edit. Up to 9 Dec 2026 it was one JSON file with the photos written into it as text,
+// which cannot be made or read beyond a few hundred megabytes; those files still open.
 async function saveProjectFile() {
-  const imgs = [];
-  await withBusy('Saving project…', async () => {
-    for (const rec of images.values()) imgs.push({ id: rec.id, name: rec.name, data: await blobToDataURL(rec.blob),
-      raw: rec.raw ? { on: rec.raw.on, file: rec.raw.file, gps: rec.raw.gps, date: rec.raw.date, data: await blobToDataURL(rec.raw.other) } : undefined });
-  });
-  download(new Blob([JSON.stringify({ app: 'grid-planner', version: 1, project: serialize(), images: imgs })], { type: 'application/json' }), `grid-plan_${today()}.json`);
+  let zip = null, why = 'failed';
+  try {
+    await withBusy('Saving project…', async () => {
+      const files = [], list = [], ext = b => ({ 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif', 'image/avif': 'avif' })[b.type] || 'jpg';
+      let n = 0, bytes = 0;
+      for (const rec of images.values()) {
+        const blob = await sureBlob(rec), file = `photos/${pad(++n)}.${ext(blob)}`, entry = { id: rec.id, name: rec.name, file };
+        files.push({ name: file, blob }); bytes += blob.size;
+        if (rec.raw) {
+          entry.raw = { on: rec.raw.on, file: rec.raw.file, gps: rec.raw.gps, date: rec.raw.date, other: `photos/${pad(n)}-other.${ext(rec.raw.other)}` };
+          files.push({ name: entry.raw.other, blob: rec.raw.other }); bytes += rec.raw.other.size;
+        }
+        list.push(entry);
+      }
+      if (bytes > 3.9e9) { why = 'big'; return; }
+      files.unshift({ name: 'project.json', blob: new Blob([JSON.stringify({ app: 'grid-planner', version: 2, project: serialize(), images: list })], { type: 'application/json' }) });
+      zip = await makeZip(files);
+    });
+  } catch (e) { zip = null; }
+  if (!zip) {
+    toast(why === 'big' ? 'These photos add up to more than 4 GB, which is too much for one project file. Clear the posted ones first, or keep a copy of the photos themselves.'
+      : 'The project file could not be saved, because one of the photos could not be read. Nothing was written.');
+    return;
+  }
+  download(zip, `grid-plan_${today()}.zip`);
 }
 async function openProjectFile(file) {
-  let data;
-  try { data = JSON.parse(await file.text()); } catch (e) { data = null; }
+  let data = null, zipped = null;
+  try {
+    const head = new Uint8Array(await file.slice(0, 2).arrayBuffer());
+    if (head[0] === 0x50 && head[1] === 0x4b) {       // a zip: the plan is the project.json inside
+      const ens = new Map((await zipEntries(file)).map(en => [en.name, en])), main = ens.get('project.json');
+      if (main && !main.locked) { data = JSON.parse(await (await zipPhoto(file, main)).text()); zipped = ens; }
+    } else data = JSON.parse(await file.text());
+  } catch (e) { data = null; }
   if (data && data.app === 'grid-planner' && data.kind === 'posting-results') { applyResults(data); return; }
   if (!data || data.app !== 'grid-planner' || !Array.isArray(data.images)) { toast('That file is not a Grid Planner project.'); return; }
   if (images.size && !confirm('Opening this project replaces what is on screen now. Continue?')) return;
   let readable = !data.images.length;
   await withBusy('Opening project…', async () => {
+    // one picture out of the file: from the zip, or (older files) from the text it was written as
+    const read = async ref => {
+      if (!zipped) return dataURLToBlob(ref);
+      const en = zipped.get(String(ref)); if (!en || en.locked) throw new Error('missing');
+      return zipPhoto(file, en);
+    };
     const photos = [];
-    for (const im of data.images) { try { photos.push({ blob: dataURLToBlob(im && im.data), name: im.name, id: String(im.id), raw: im.raw && typeof im.raw === 'object' ? im.raw : null }); } catch (e) { /* skip */ } }
+    for (const im of data.images) {
+      try {
+        const raw = im && im.raw && typeof im.raw === 'object' ? im.raw : null;
+        let other = null;
+        if (raw) { try { other = await read(zipped ? raw.other : raw.data); } catch (e) { /* the photo comes back without its other version */ } }
+        photos.push({ blob: await read(zipped ? im.file : im.data), name: im.name, id: String(im.id), raw, other });
+      } catch (e) { /* skip */ }
+    }
     for (const p of photos) {            // make sure at least one photo can be read before the plan on screen is thrown away
       const url = URL.createObjectURL(p.blob);
       try { await loadImg(url); readable = true; } catch (e) { /* try the next one */ }
@@ -2769,7 +3038,7 @@ async function openProjectFile(file) {
     for (const p of photos) {
       try {
         const rec = await addImage(p.blob, p.name, p.id);
-        if (p.raw && p.raw.data) { try { setRaw(rec, { ...p.raw, other: dataURLToBlob(p.raw.data) }); } catch (e) { /* the photo comes back without its other version */ } }
+        if (p.raw && p.other) setRaw(rec, { ...p.raw, other: p.other });
         dbPutImage(rec);
       } catch (e) { /* skip */ }
     }
@@ -2783,10 +3052,10 @@ async function openProjectFile(file) {
 function bindUI() {
   const sel = $('#format');
   for (const [k, f] of Object.entries(FORMATS)) sel.append(el('option', { value: k, text: f.label }));
-  sel.addEventListener('change', () => { state.format = sel.value; state.items.flatMap(photosOf).forEach(clampItem); changed(); });
+  sel.addEventListener('change', () => { state.format = sel.value; state.items.flatMap(photosOf).forEach(clampPhoto); changed(); });
   $('#bg').addEventListener('input', e => {
     state.bg = e.target.value; document.documentElement.style.setProperty('--post-bg', state.bg);
-    for (const it of state.items.flatMap(photosOf)) if (framed(it)) repositionItem(it);      // frames are drawn in the fill color
+    for (const it of state.items.flatMap(photosOf)) if (framed(it) || it.collage) repositionItem(it);      // frames and collages are drawn in the fill color
     save();
   });
   $('#sharpen').addEventListener('change', e => { state.sharpen = e.target.value; save(); });
@@ -2798,9 +3067,33 @@ function bindUI() {
     const bare = [...images.values()].filter(rec => !takenAt(rec)).length;
     if (bare) toast(`${bare} photo${bare > 1 ? 's carry' : ' carries'} no date, so ${bare > 1 ? 'they are' : 'it is'} at the end.`);
   });
-  $('#btnPlaceAll').addEventListener('click', () => {
-    placeMany(listedPhotos().map(rec => rec.id).filter(id => !timesUsed(id)), 0, false);
-  });
+  // the strips between the panels: drag to resize, double-click to go back to the usual width
+  const main = $('main');
+  for (const [id, key, left] of [['#splitL', 'libW', true], ['#splitR', 'sideW', false]]) {
+    const s = $(id);
+    if (Number.isFinite(+ui[key]) && +ui[key] > 0) main.style.setProperty('--' + key, +ui[key] + 'px');
+    s.addEventListener('pointerdown', e => {
+      if (e.button !== 0) return;
+      e.preventDefault(); s.setPointerCapture(e.pointerId); s.classList.add('on');
+      const r = main.getBoundingClientRect();
+      let frame = 0;
+      const mv = ev => {
+        ui[key] = clamp(Math.round(left ? ev.clientX - r.left : r.right - ev.clientX), left ? 170 : 300, Math.round(r.width * (left ? 0.42 : 0.58)));
+        main.style.setProperty('--' + key, ui[key] + 'px');
+        if (!frame) frame = requestAnimationFrame(() => { frame = 0; renderAll(); });
+      };
+      const up = () => { s.removeEventListener('pointermove', mv); s.removeEventListener('pointerup', up); s.removeEventListener('pointercancel', up); s.classList.remove('on'); saveUi(); renderAll(); };
+      s.addEventListener('pointermove', mv); s.addEventListener('pointerup', up); s.addEventListener('pointercancel', up);
+    });
+    s.addEventListener('dblclick', () => { delete ui[key]; main.style.removeProperty('--' + key); saveUi(); renderAll(); });
+  }
+  const size = $('#gridSize'), setGridW = () => { main.style.setProperty('--gridW', gridW() + 'px'); size.value = gridW(); };
+  setGridW();
+  size.addEventListener('input', () => { ui.gridW = +size.value; main.style.setProperty('--gridW', gridW() + 'px'); renderGrid(); views = views.filter(v => (v.img || v.canvas).isConnected); });
+  size.addEventListener('change', saveUi);
+  size.addEventListener('dblclick', () => { delete ui.gridW; setGridW(); saveUi(); renderAll(); });
+  $('#btnUndo').title = `Undo the last change to what sits where on the grid (${UNDO_KEY})`;
+  $('#btnUndo').addEventListener('click', () => putBack());
   $('#btnRowTop').addEventListener('click', () => { state.items.forEach(it => { it.row++; }); changed(); });
   $('#btnCompact').addEventListener('click', () => {
     const busy = new Set(); for (const it of state.items) for (let j = 0; j < it.h; j++) busy.add(it.row + j);
@@ -2852,6 +3145,8 @@ function bindUI() {
     const r = $('#clearMenu summary').getBoundingClientRect(), body = $('#clearBody');
     body.style.left = Math.max(8, Math.min(r.left, innerWidth - body.offsetWidth - 8)) + 'px'; body.style.top = Math.round(r.bottom + 6) + 'px';
   });
+  window.addEventListener('pointerdown', () => { pointerDown = true; }, true);
+  for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { pointerDown = false; }, true);
   document.addEventListener('pointerdown', e => {
     if (menu.open && !menu.contains(e.target)) menu.open = false;
     if ($('#clearMenu').open && !$('#clearMenu').contains(e.target)) $('#clearMenu').open = false;
@@ -2861,6 +3156,10 @@ function bindUI() {
     const it = selItem();
     if (e.key === 'Escape' && (it || chosen.size)) { state.selected = null; chosen.clear(); renderAll(); }
     if ((e.key === 'Delete' || (isMac && e.key === 'Backspace')) && it) { e.preventDefault(); takeOff(it); }      // a Mac's delete key sends Backspace
+    if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && it && it.slides && tab === 'edit' && !e.ctrlKey && !e.metaKey && !e.altKey) {      // through the photos of a post
+      const n = clamp(shownIndex(it) + (e.key === 'ArrowLeft' ? -1 : 1), 0, it.slides.length);
+      if (n !== shownIndex(it)) { e.preventDefault(); shown = { post: it.id, n }; renderAll(); }
+    }
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'z' && putBack()) e.preventDefault();
   });
   // a change made just before the page is closed or hidden is written at once instead of waiting for the usual short pause
@@ -2875,6 +3174,8 @@ function bindUI() {
   if (inProgram) {
     $('#saveNote').textContent = 'Your plan is saved automatically on this PC.';
     window.chrome.webview.addEventListener('message', e => { if (e.data === 'closing') flush().then(() => window.chrome.webview.postMessage('saved')); else fromHost(e.data); });
+    // back from X RAW STUDIO: look in the edits folder again, in case a converted JPEG was missed while the planner was in the background
+    window.addEventListener('focus', () => { if (ready && Object.keys(rawSet.jobs).length) window.chrome.webview.postMessage({ type: 'raw-watch', folder: rawSet.folder }); });
   }
 }
 
