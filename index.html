@@ -68,6 +68,14 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .headBtns button,#clearMenu summary{white-space:nowrap}
 #clearMenu summary{padding:4px 10px;font-size:12.5px}
 #clearMenu .menuBody{position:fixed;right:auto}
+#projMenu .menuBody{width:300px}
+.rawSet{display:grid;gap:7px;border-top:1px solid var(--line);padding-top:8px}
+.rawSet[hidden]{display:none}
+.rawSet .rawField{display:grid;gap:3px}
+.rawSet .rawField label{font-size:12px;color:var(--muted)}
+.rawSet .row{display:flex;gap:6px}
+.rawSet .row input{flex:1;min-width:0;font-size:12px;padding:5px 7px}
+.rawSet .row button{flex:none;font-size:12px}
 .stageCard{max-width:540px;margin:0 auto;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;box-shadow:var(--shadow)}
 .stageHead{margin-bottom:12px}
 .stageHead p{font-size:13px}
@@ -82,6 +90,7 @@ main{display:grid;grid-template-columns:236px minmax(0,1fr) 344px;min-height:0}
 .libList{display:grid;grid-template-columns:repeat(2,1fr);gap:8px}
 .thumb{position:relative;aspect-ratio:3/4;border-radius:6px;overflow:hidden;background:var(--tile-empty);cursor:grab;border:1px solid var(--line)}
 .thumb img{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.thumb .rawTag{position:absolute;right:4px;bottom:4px;background:var(--accent);color:var(--accent-ink);font-size:10px;font-weight:600;padding:1px 6px;border-radius:9px}
 .thumb .usedTag{position:absolute;left:4px;bottom:4px;background:rgba(0,0,0,.62);color:#fff;font-size:10.5px;padding:1px 6px;border-radius:9px}
 .thumb .x{position:absolute;right:4px;top:4px;width:20px;height:20px;padding:0;border-radius:50%;border:none;background:rgba(0,0,0,.62);color:#fff;line-height:18px;font-size:14px;opacity:0}
 .thumb:hover .x,.thumb .x:focus-visible{opacity:1}
@@ -253,7 +262,13 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
     <div class="menuBody">
       <button id="btnSave">Save project file…</button>
       <button id="btnOpen">Open project file…</button>
+      <button id="btnEdits" title="Swap in JPEGs you made from the RAW files. Each is matched to its photo here by file name, and keeps that photo's crop.">Bring in edited JPEGs…</button>
       <button id="btnClear" class="danger">Start over</button>
+      <div class="rawSet" id="rawSet" hidden>
+        <p class="muted"><strong>RAW editing in X RAW STUDIO</strong></p>
+        <div class="rawField"><label for="rawRoots">Look for the photos in</label><div class="row"><input id="rawRoots" spellcheck="false" title="The folder that holds your camera folders, with the RAW files beside the JPEGs. Several folders: separate them with ;"><button id="rawRootsPick">Choose…</button></div></div>
+        <div class="rawField"><label for="rawFolder">Put RAW copies and edited JPEGs in</label><div class="row"><input id="rawFolder" spellcheck="false" title="RAW files are copied here for X RAW STUDIO, and the JPEGs it saves here come back into the planner"><button id="rawFolderPick">Choose…</button></div></div>
+      </div>
       <p class="muted" id="saveNote">Your plan is saved automatically in this browser.</p>
     </div>
   </details>
@@ -296,6 +311,7 @@ textarea,input[type=password],input[type=text]{width:100%;background:var(--panel
 
 <input type="file" id="filePick" accept="image/*,.zip,application/zip,application/x-zip-compressed" multiple hidden>
 <input type="file" id="projPick" accept=".json,application/json" hidden>
+<input type="file" id="editPick" accept="image/jpeg,.jpg,.jpeg" multiple hidden>
 <div id="toast" role="status"></div>
 
 <script>
@@ -341,7 +357,10 @@ const localHost = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname);
 // Automatic posting needs server.py on this computer, started with a Windows .bat file: on a Mac or on the web copy it is only offered if that server is somehow running.
 const offerAuto = () => !inProgram && (!!server || (!isMac && !onWeb));
 const run = { active: false, stop: false, note: '', error: '', delay: 10, noteEl: null };   // a posting run in progress
-const images = new Map();   // id -> {id,name,blob,previewBlob,w,h,url,fullUrl,fullEl}
+const images = new Map();   // id -> {id,name,blob,previewBlob,w,h,url,fullUrl,fullEl,raw}
+// RAW editing: where to look for the photos and where RAW copies and X RAW STUDIO's JPEGs go (Grid Planner.exe only), and which copy
+// belongs to which photo. jobs: the copy's name, upper case without extension -> { id: the photo, got: time of the newest JPEG taken in }.
+const rawSet = { roots: 'H:\\Fuji Pictures', folder: 'H:\\Fuji Pictures\\X Raw Pics for editing\\Grid Planner', jobs: {} };
 const chosen = new Set();               // photos clicked in the list, in the order they were clicked
 let shown = { post: null, n: 0 };       // which photo of a post with several the editor is showing
 let tab = 'edit', views = [], metrics = { dw: 100, dh: 133 }, pick = null, db = null;
@@ -374,9 +393,9 @@ function el(tag, props, ...kids) {
 }
 
 let toastTimer;
-function toast(msg) {
+function toast(msg, ms) {
   const t = $('#toast'); t.textContent = msg; t.classList.add('show');
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 3600);
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), ms || clamp(String(msg).length * 55, 3600, 15000));
 }
 
 // Lock the page while photos are being read or rendered, so nothing can change underneath a slow job.
@@ -1183,6 +1202,139 @@ function removeImage(id) {
   images.delete(id); dbDelImage(id);
 }
 
+// ---------- RAW edits ----------
+// A photo can hold two versions: the camera's JPEG and an edit made from its RAW file (in X RAW STUDIO or any other editor).
+// rec.raw = { on: the edit is in use, other: the version not in use, file: the edit's file name, gps and date: the camera JPEG's }.
+// Crops, frames, tags and captions belong to the photo, not to a version, so they carry over either way.
+const cameraBlob = rec => rec.raw && rec.raw.on ? rec.raw.other : rec.blob;
+const cameraTaken = rec => takenAt(rec.raw ? { exif: { date: rec.raw.date } } : rec);
+const cleanGps = g => g && Number.isFinite(+g.lat) && Number.isFinite(+g.lon) ? { lat: +g.lat, lon: +g.lon } : null;
+function setRaw(rec, raw) {
+  if (!raw || !(raw.other instanceof Blob)) return;
+  rec.raw = { on: !!raw.on, other: raw.other, file: String(raw.file || '').slice(0, 200), gps: cleanGps(raw.gps), date: typeof raw.date === 'string' ? raw.date.slice(0, 40) : '' };
+  if (!rec.exif.gps && rec.raw.gps) rec.exif.gps = rec.raw.gps;         // an editor may leave out the GPS, which the location comes from
+  if (!rec.exif.date && rec.raw.date) rec.exif.date = rec.raw.date;
+}
+async function putVersion(old, blob, raw) {
+  const rec = await addImage(blob, old.name, old.id, null, old.added);      // takes the old one's place, under the same id
+  setRaw(rec, raw);
+  URL.revokeObjectURL(old.fullUrl); if (old.url !== old.fullUrl) URL.revokeObjectURL(old.url);
+  if (fullPic.id === rec.id) fullPic = { id: null, el: null };
+  for (const p of state.items.flatMap(photosOf)) if (idsOf(p).includes(rec.id)) { if (p.collage) clampCollage(p); else clampItem(p); }
+  dbPutImage(rec); changed();
+  return rec;
+}
+async function useEdit(id, blob, file) {
+  const old = images.get(id); if (!old) return null;
+  const cam = old.raw || { gps: old.exif.gps, date: old.exif.date };
+  return putVersion(old, blob, { on: true, other: cameraBlob(old), file: String(file || 'edit.jpg'), gps: cam.gps, date: cam.date || '' });
+}
+async function flipVersion(id) {
+  const old = images.get(id); if (!old || !old.raw) return;
+  const rec = await withBusy('Switching…', () => putVersion(old, old.raw.other, { ...old.raw, on: !old.raw.on, other: old.blob }));
+  toast(rec.raw.on ? `Now using the RAW edit (${rec.raw.file}).` : 'Now using the camera JPEG. The RAW edit is kept, so you can switch back.');
+}
+// "DSCF1234.JPG", "DSCF1234(1).JPG" (X RAW STUDIO's name when the first is taken) -> "DSCF1234"
+const rawKey = name => { const m = /^(.+?)(?:\s*\(\d+\))?\.jpe?g$/i.exec(String(name || '')); return m ? m[1].trim().toUpperCase() : null; };
+const rawState = () => ({ roots: rawSet.roots, folder: rawSet.folder, jobs: rawSet.jobs });
+const saveRaw = debounce(() => { if (db) idbReq(idbStore('kv', 'readwrite').put(rawState(), 'raw')).catch(dbFail); }, 300);
+const rawRoots = () => rawSet.roots.split(/[;\n]+/).map(s => s.trim()).filter(Boolean);
+
+// Grid Planner.exe does the file work (RawStudio.cs): requests go out with a number, and the answer comes back with it.
+const hostWait = new Map(); let hostSeq = 0;
+function askHost(msg, onNote) {
+  return new Promise(res => { const req = ++hostSeq; hostWait.set(req, { res, onNote }); window.chrome.webview.postMessage({ ...msg, req }); });
+}
+function fromHost(d) {
+  if (!d || typeof d !== 'object') return;
+  if (d.type === 'raw-files') { takeRawFiles(Array.isArray(d.files) ? d.files : []); return; }
+  const w = hostWait.get(d.req); if (!w) return;
+  if (d.type === 'progress') { if (w.onNote) w.onNote(String(d.text || '')); return; }
+  hostWait.delete(d.req); w.res(d);
+}
+async function sha1Hex(blob) {
+  const d = await crypto.subtle.digest('SHA-1', await blob.arrayBuffer());
+  return [...new Uint8Array(d)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function openRaw(ids) {
+  if (!inProgram) return;
+  ids = [...new Set(ids)].filter(id => images.has(id)); if (!ids.length) return;
+  const res = await withBusy(`Looking for the RAW file${ids.length > 1 ? 's' : ''}…`, async say => {
+    const photos = [];
+    for (const id of ids) { const rec = images.get(id), cam = cameraBlob(rec); photos.push({ key: id, name: rec.name, size: cam.size, sha1: await sha1Hex(cam), taken: cameraTaken(rec) }); }
+    return askHost({ type: 'raw-open', photos, roots: rawRoots(), folder: rawSet.folder }, say);
+  });
+  const where = rawRoots().join(' or ') || 'the photo folder';
+  if (res.error === 'roots') { toast(`Couldn't find ${where}. Is the drive connected? The folder can be changed in the Project menu.`); return; }
+  if (res.error === 'folder') { toast('Choose a folder for the RAW copies in the Project menu first.'); return; }
+  if (res.error) { toast(`Couldn't open the RAW files: ${res.message || 'something went wrong'}`); return; }
+  const copied = res.copied || [], missing = res.missing || [], name = id => images.has(id) ? images.get(id).name : 'a photo';
+  for (const c of copied) rawSet.jobs[String(c.file).replace(/\.[^.]+$/, '').toUpperCase()] = { id: String(c.key), got: Date.now() };
+  for (const [k, v] of Object.entries(rawSet.jobs)) if (!images.has(v.id)) delete rawSet.jobs[k];
+  saveRaw();
+  const why = { 'no-jpeg': `not found in ${where}`, 'no-raw': 'no RAW file beside it', unsure: 'more than one photo there matches' };
+  const left = missing.length ? ` Left out: ${missing.slice(0, 4).map(m => `${name(m.key)} (${why[m.why] || 'not found'})`).join(', ')}${missing.length > 4 ? ` and ${missing.length - 4} more` : ''}.` : '';
+  if (!copied.length) { toast(`There was no RAW file to open.${left}`); return; }
+  const what = copied.length === 1 ? 'the RAW file' : `${copied.length} RAW files`;
+  const back = 'Convert to JPEG into that same folder, and each JPEG replaces its camera JPEG here, keeping the crop and everything else.';
+  toast((res.studio === 'started' ? `Opened ${what} in X RAW STUDIO, in ${res.folder}. ${back}`
+    : res.studio === 'running' ? `Copied ${what} into ${res.folder}. X RAW STUDIO was already open, so it may be showing another folder: open that one in its folder list. ${back}`
+    : `Copied ${what} into ${res.folder}, but X RAW STUDIO wasn't found on this PC. Edit them in another RAW editor and save the JPEGs into that folder.`) + left);
+}
+// JPEGs that turned up in the edits folder: the newest one for each RAW copy is swapped in, once.
+let rawQueue = Promise.resolve();
+function takeRawFiles(files) {
+  rawQueue = rawQueue.then(async () => {
+    const newest = new Map();
+    for (const f of files) {
+      const k = rawKey(f && f.name), job = k && rawSet.jobs[k], t = +(f && f.time) || 0;
+      if (!job || !images.has(job.id) || !(t > (job.got || 0))) continue;
+      const b = newest.get(k); if (!b || t > b.time) newest.set(k, { name: String(f.name), time: t });
+    }
+    const done = [];
+    for (const [k, f] of newest) {
+      const job = rawSet.jobs[k];
+      try {
+        const r = await fetch('/raw-edits/' + encodeURIComponent(f.name), { cache: 'no-store' }); if (!r.ok) continue;
+        const blob = await r.blob();
+        await useEdit(job.id, new Blob([blob], { type: 'image/jpeg' }), f.name); job.got = f.time; done.push(f.name);
+      } catch (e) { /* unreadable: it comes round again when the file changes */ }
+    }
+    if (done.length) { saveRaw(); toast(`Swapped in ${done.length === 1 ? 'the RAW edit' : `${done.length} RAW edits`} (${done.join(', ')}), keeping the crop. The camera JPEG${done.length > 1 ? 's stay' : ' stays'} available in the editor.`); }
+  }).catch(() => {});
+}
+// Edited JPEGs picked by hand, from anywhere: matched by file name, and by the date taken when several photos share the name.
+async function bringEdits(files) {
+  files = files.filter(f => /\.jpe?g$/i.test(f.name)); if (!files.length) return;
+  const done = [], nomatch = [], unsure = [];
+  await withBusy(`Bringing in ${files.length > 1 ? `${files.length} edited photos` : 'the edited photo'}…`, async say => {
+    for (const [i, f] of files.entries()) {
+      if (files.length > 3) say(`Bringing in photo ${i + 1} of ${files.length}…`);
+      const k = rawKey(f.name), job = k && rawSet.jobs[k];
+      let id = job && images.has(job.id) ? job.id : null;
+      if (!id && k) {
+        const same = [...images.values()].filter(r => r.name.replace(/\.[^.]+$/, '').toUpperCase() === k);
+        let fit = same;
+        if (same.length > 1) { const t = takenAt({ exif: await readExif(f) }); fit = t ? same.filter(r => cameraTaken(r) === t) : []; }
+        if (fit.length !== 1) { (same.length ? unsure : nomatch).push(f.name); continue; }
+        id = fit[0].id;
+      }
+      if (!id) { nomatch.push(f.name); continue; }
+      try { await useEdit(id, f, f.name); done.push(f.name); } catch (e) { nomatch.push(f.name); }
+    }
+  });
+  const s = n => n > 1 ? 's' : '', list = a => a.slice(0, 3).join(', ') + (a.length > 3 ? ` and ${a.length - 3} more` : '');
+  const parts = [];
+  if (done.length) parts.push(`Swapped in ${done.length} edited photo${s(done.length)}, keeping the crop${s(done.length)}. The camera JPEG${done.length > 1 ? 's stay' : ' stays'} available in the editor.`);
+  if (nomatch.length) parts.push(`No photo here has the name of ${list(nomatch)}.`);
+  if (unsure.length) parts.push(`More than one photo here could be ${list(unsure)}; use “Replace photo…” on the right one instead.`);
+  toast(parts.join(' '));
+}
+async function chooseFolder(input, title) {
+  const r = await askHost({ type: 'pick-folder', title, start: input.value });
+  if (r && r.path) { input.value = r.path; input.dispatchEvent(new Event('change')); }
+}
+
 // ---------- collages ----------
 // A collage stacks 2 or 3 photos in one post, one above the other, each cropped in a band of its own; the space around
 // them takes the Fill color. It is held on the photo (p.collage), so a collage can also be one of the photos in a post:
@@ -1348,6 +1500,7 @@ function renderLibrary() {
       el('img', { src: rec.url, alt: '', draggable: false }),
       el('span', { class: 'pickNo', hidden: true }),
       used ? el('span', { class: 'usedTag', text: used > 1 ? `on grid ×${used}` : 'on grid' }) : null,
+      rec.raw && rec.raw.on ? el('span', { class: 'rawTag', text: 'RAW edit', title: `Edited from the RAW file (${rec.raw.file})` }) : null,
       el('button', { class: 'x', title: 'Remove this photo', text: '×', 'aria-label': 'Remove ' + rec.name, onclick: e => {
         e.stopPropagation();
         if (used && !confirm(`"${rec.name}" is on the grid. Remove it from the grid and the photo list?`)) return;
@@ -1385,6 +1538,7 @@ function renderChosen() {
     post && oneTile(post) ? el('button', { class: 'wide', text: 'Add to selected post', onclick: () => { undoable(() => addToPost(post, ids)); chosen.clear(); changed(); } }) : null,
     n >= 2 && n <= 3 ? el('button', { class: 'wide', text: 'Stack as a collage', title: 'Stack these photos in one post, one above the other, in the order you clicked them', onclick: () => undoable(() => makeCollage(ids)) }) : null,
     colTarget ? el('button', { class: 'wide', text: 'Add to the collage', title: 'Add to the collage selected on the grid', onclick: () => undoable(() => addToCollage(post, colTarget, ids)) }) : null,
+    inProgram ? el('button', { class: 'wide', text: n > 1 ? `Edit these ${n} in X RAW STUDIO` : 'Edit its RAW in X RAW STUDIO', title: 'Copies the RAW files of these photos into one folder and opens X RAW STUDIO there. The JPEGs you convert come back here in their place.', onclick: () => openRaw(ids) }) : null,
     n === 1 ? el('p', { class: 'muted small', text: 'Click more photos, in the order people will swipe, to put them in one post — or 2 to 3 photos to stack as a collage.' }) : null].filter(Boolean) : []));
 }
 
@@ -1411,6 +1565,8 @@ function helpEl() {
       el('li', { text: 'Post in multiples of 3 to keep the rows already on your profile lined up.' }),
       el('li', { text: 'In a post with several photos, tag someone in many of them at once with the photo numbers under “Who is in which photo”. The Posting order tab has settings for every post (Facebook, comments, likes, a location for posts without GPS) and a list of everyone tagged, to check or rename them.' }),
       el('li', { text: 'Each post can carry people tags, collaborators and a location; “Download all” lists them with the files. A photo that carries GPS gets its town or city as the location, from OpenStreetMap, so its coordinates are sent there to look the town up. Type a place to be more specific.' }),
+      inProgram ? el('li', { text: 'To edit a photo from its RAW file, select it and press “Edit RAW…”, or click several in the photo list. Grid Planner copies their RAW files into one folder and opens FUJIFILM X RAW STUDIO there (it converts only while the camera is connected by USB). Save the JPEGs into that folder and each one replaces its camera JPEG here, keeping the crop. The folders are set in the Project menu.' })
+        : el('li', { text: 'Edited a photo from its RAW file? Project → “Bring in edited JPEGs…” swaps the new JPEG in for the camera one, matched by file name, and keeps the crop.' }),
       el('li', { text: 'Pinned posts and Reels take up grid tiles too — unpin while a split picture is at the top of your profile.' })));
 }
 
@@ -1704,6 +1860,7 @@ function renderEditor(pane) {
       } }));
   })() : null;
 
+  const vrec = images.get(col ? part.imageId : it.imageId);      // the photo the buttons below work on: in a collage, the one chosen
   pane.append(...[
     box,
     el('p', { class: 'sub', text: (col ? 'Click a photo to choose it · drag to reposition · scroll to zoom · drag the lines to resize' : 'Drag to reposition · scroll to zoom') + (hidden ? ' · hatched edges are hidden in the grid' : '') }),
@@ -1721,9 +1878,11 @@ function renderEditor(pane) {
     el('div', { class: 'group' }, el('label', null, el('span', { text: 'Caption' }), capCount), cap),
     tagGroup, tagGrid, collabGroup, placeGroup, optsGroup,
     el('div', { class: 'group btnRow' },
+      inProgram ? el('button', { text: 'Edit RAW…', title: 'Open this photo’s RAW file in X RAW STUDIO. The JPEG you convert there replaces this one, keeping the crop.', onclick: () => openRaw([vrec.id]) }) : null,
+      vrec.raw ? el('button', { text: vrec.raw.on ? 'Use camera JPEG' : 'Use RAW edit', title: vrec.raw.on ? 'Go back to the JPEG from the camera. The RAW edit is kept.' : `Use the edit made from the RAW file (${vrec.raw.file})`, onclick: () => flipVersion(vrec.id) }) : null,
       el('button', { text: 'Replace photo…', onclick: () => { pick = { mode: 'replace', itemId: post.id, n: at, part: col ? pn : null }; $('#filePick').click(); } }),
       el('button', { class: 'danger', text: many ? 'Remove whole post' : 'Remove from grid', onclick: () => takeOff(post) })),
-    el('p', { class: 'fileInfo', text: `${rec.name} · ${rec.w}×${rec.h}px` + (shot ? `\n${shot}` : ''), style: { whiteSpace: 'pre-line' } }),
+    el('p', { class: 'fileInfo', text: `${rec.name} · ${rec.w}×${rec.h}px` + (shot ? `\n${shot}` : '') + (vrec.raw ? `\n${col ? vrec.name + ': ' : ''}${vrec.raw.on ? `RAW edit in use (${vrec.raw.file})` : 'camera JPEG in use; the RAW edit is kept'}` : ''), style: { whiteSpace: 'pre-line' } }),
     rec.exif.flat ? el('p', { class: 'note bad', text: 'This photo was shot in Adobe RGB and carries no colour profile, so its colours look flatter here and on Instagram than they should. For Instagram, set the camera’s colour space to sRGB.' }) : null].filter(Boolean));
   refresh();
 }
@@ -2502,6 +2661,7 @@ function applyState(p) {
 function syncControls() {
   $('#format').value = state.format; $('#bg').value = state.bg; $('#sharpen').value = state.sharpen; $('#showOrder').checked = state.showOrder;
   document.documentElement.style.setProperty('--post-bg', state.bg);
+  $('#rawRoots').value = rawSet.roots; $('#rawFolder').value = rawSet.folder;
 }
 
 const idbReq = r => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
@@ -2514,7 +2674,7 @@ function dbOpen() {
   });
 }
 const dbFail = () => { $('#saveNote').textContent = `Autosave isn't working${inProgram ? '' : ' in this browser'}. Use “Save project file” to keep your plan.`; };
-function dbPutImage(rec) { if (db) idbReq(idbStore('images', 'readwrite').put({ id: rec.id, name: rec.name, blob: rec.blob, previewBlob: rec.previewBlob, added: rec.added }, rec.id)).catch(dbFail); }
+function dbPutImage(rec) { if (db) idbReq(idbStore('images', 'readwrite').put({ id: rec.id, name: rec.name, blob: rec.blob, previewBlob: rec.previewBlob, added: rec.added, raw: rec.raw || null }, rec.id)).catch(dbFail); }
 function dbDelImage(id) { if (db) idbReq(idbStore('images', 'readwrite').delete(id)).catch(dbFail); }
 let ready = false;                      // true once the saved plan is back on screen; nothing is written before that, or an empty page could replace it
 const saveNow = () => { if (db && ready) idbReq(idbStore('kv', 'readwrite').put(serialize(), 'project')).catch(dbFail); };
@@ -2525,7 +2685,7 @@ const flush = () => new Promise(res => {
   if (!db || !ready) return res();
   try {
     const tx = db.transaction(['kv', 'images'], 'readwrite', { durability: 'strict' });
-    tx.objectStore('kv').put(serialize(), 'project');
+    tx.objectStore('kv').put(serialize(), 'project'); tx.objectStore('kv').put(rawState(), 'raw');
     tx.oncomplete = tx.onerror = tx.onabort = () => res();
   } catch (e) { res(); }
 });
@@ -2533,13 +2693,20 @@ async function restore() {
   const saved = await idbReq(idbStore('images', 'readonly').getAll());
   saved.sort((a, b) => (a.added || 0) - (b.added || 0));        // keep the photo list in the order photos were added
   for (const r of saved) {
-    try { await addImage(r.blob, r.name, r.id, r.previewBlob, r.added); } catch (e) { /* skip unreadable */ }
+    try { const rec = await addImage(r.blob, r.name, r.id, r.previewBlob, r.added); setRaw(rec, r.raw); } catch (e) { /* skip unreadable */ }
   }
   const names = await idbReq(idbStore('kv', 'readonly').get('names'));
   if (Array.isArray(names)) knownNames.push(...names.filter(x => typeof x === 'string' && /^[a-z0-9._]{1,30}$/.test(x)).slice(0, 60));
   const kept = await idbReq(idbStore('kv', 'readonly').get('places'));
   for (const [k, v] of Object.entries(kept && typeof kept === 'object' ? kept : {}))
     if (/^-?\d+\.\d{4},-?\d+\.\d{4}$/.test(k) && v && typeof v === 'object' && v.v === PLACE_V) places[k] = { area: String(v.area || '').slice(0, 100), v: PLACE_V };
+  const rs = await idbReq(idbStore('kv', 'readonly').get('raw'));
+  if (rs && typeof rs === 'object') {
+    if (typeof rs.roots === 'string') rawSet.roots = rs.roots.slice(0, 2000);
+    if (typeof rs.folder === 'string') rawSet.folder = rs.folder.slice(0, 500);
+    for (const [k, v] of Object.entries(rs.jobs && typeof rs.jobs === 'object' ? rs.jobs : {}))
+      if (v && typeof v.id === 'string' && images.has(v.id)) rawSet.jobs[k] = { id: v.id, got: +v.got || 0 };
+  }
   applyState(await idbReq(idbStore('kv', 'readonly').get('project')));
 }
 // Clear menu in the photo list. Plan settings and saved usernames always stay.
@@ -2576,7 +2743,8 @@ function dataURLToBlob(s) {
 async function saveProjectFile() {
   const imgs = [];
   await withBusy('Saving project…', async () => {
-    for (const rec of images.values()) imgs.push({ id: rec.id, name: rec.name, data: await blobToDataURL(rec.blob) });
+    for (const rec of images.values()) imgs.push({ id: rec.id, name: rec.name, data: await blobToDataURL(rec.blob),
+      raw: rec.raw ? { on: rec.raw.on, file: rec.raw.file, gps: rec.raw.gps, date: rec.raw.date, data: await blobToDataURL(rec.raw.other) } : undefined });
   });
   download(new Blob([JSON.stringify({ app: 'grid-planner', version: 1, project: serialize(), images: imgs })], { type: 'application/json' }), `grid-plan_${today()}.json`);
 }
@@ -2589,7 +2757,7 @@ async function openProjectFile(file) {
   let readable = !data.images.length;
   await withBusy('Opening project…', async () => {
     const photos = [];
-    for (const im of data.images) { try { photos.push({ blob: dataURLToBlob(im && im.data), name: im.name, id: String(im.id) }); } catch (e) { /* skip */ } }
+    for (const im of data.images) { try { photos.push({ blob: dataURLToBlob(im && im.data), name: im.name, id: String(im.id), raw: im.raw && typeof im.raw === 'object' ? im.raw : null }); } catch (e) { /* skip */ } }
     for (const p of photos) {            // make sure at least one photo can be read before the plan on screen is thrown away
       const url = URL.createObjectURL(p.blob);
       try { await loadImg(url); readable = true; } catch (e) { /* try the next one */ }
@@ -2598,7 +2766,13 @@ async function openProjectFile(file) {
     }
     if (!readable) return;
     clearEverything();
-    for (const p of photos) { try { const rec = await addImage(p.blob, p.name, p.id); dbPutImage(rec); } catch (e) { /* skip */ } }
+    for (const p of photos) {
+      try {
+        const rec = await addImage(p.blob, p.name, p.id);
+        if (p.raw && p.raw.data) { try { setRaw(rec, { ...p.raw, other: dataURLToBlob(p.raw.data) }); } catch (e) { /* the photo comes back without its other version */ } }
+        dbPutImage(rec);
+      } catch (e) { /* skip */ }
+    }
     applyState(data.project); syncControls();
   });
   if (!readable) { toast('None of the photos in that file could be read, so nothing was changed.'); return; }
@@ -2658,6 +2832,16 @@ function bindUI() {
   $('#btnSave').addEventListener('click', async () => { menu.open = false; if (!images.size) { toast('Nothing to save yet.'); return; } await saveProjectFile(); });
   $('#btnOpen').addEventListener('click', () => { menu.open = false; $('#projPick').click(); });
   $('#projPick').addEventListener('change', async e => { const f = e.target.files[0]; e.target.value = ''; if (f) await openProjectFile(f); });
+  $('#btnEdits').addEventListener('click', () => { menu.open = false; $('#editPick').click(); });
+  $('#editPick').addEventListener('change', e => { const files = [...e.target.files]; e.target.value = ''; bringEdits(files); });
+  if (inProgram) {
+    const roots = $('#rawRoots'), folder = $('#rawFolder');
+    $('#rawSet').hidden = false;
+    roots.addEventListener('change', () => { rawSet.roots = roots.value.trim(); saveRaw(); });
+    folder.addEventListener('change', () => { rawSet.folder = folder.value.trim(); saveRaw(); });
+    $('#rawRootsPick').addEventListener('click', () => chooseFolder(roots, 'Choose the folder that holds your camera photos, with the RAW files beside the JPEGs'));
+    $('#rawFolderPick').addEventListener('click', () => chooseFolder(folder, 'Choose a folder for RAW copies and the JPEGs made from them'));
+  }
   $('#btnClear').addEventListener('click', () => {
     menu.open = false;
     if (!images.size || confirm('Remove every photo and clear the grid? This cannot be undone.')) { clearEverything(); changed(); }
@@ -2690,7 +2874,7 @@ function bindUI() {
   }
   if (inProgram) {
     $('#saveNote').textContent = 'Your plan is saved automatically on this PC.';
-    window.chrome.webview.addEventListener('message', e => { if (e.data === 'closing') flush().then(() => window.chrome.webview.postMessage('saved')); });
+    window.chrome.webview.addEventListener('message', e => { if (e.data === 'closing') flush().then(() => window.chrome.webview.postMessage('saved')); else fromHost(e.data); });
   }
 }
 
@@ -2699,9 +2883,10 @@ async function init() {
   try { db = await dbOpen(); await withBusy('Opening your saved plan…', restore); } catch (e) { db = null; dbFail(); }     // the page is locked until the plan is back
   ready = true;
   syncControls(); renderAll(); findPlaces();
+  if (inProgram && Object.keys(rawSet.jobs).length) window.chrome.webview.postMessage({ type: 'raw-watch', folder: rawSet.folder });     // JPEGs converted while the planner was closed
   await refreshServer(true); renderAll();
 }
-window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, postOpts, applyResults, knownNames, renameName, exportZip, makeCollage, addToCollage, collageSlots, partGeom, get server() { return server; } };
+window.gridPlanner = { state, images, importFiles, placeMany, setSpan, renderAll, changed, postingOrder, renderTile, renderTileBlob, makeZip, geom, fmt, checks, run, postRun, readExif, shotInfo, newFrame, photosOf, makePost, addToPost, tileFiles, orderText, serialize, planJson, postPlace, readNames, places, findPlaces, postOpts, applyResults, knownNames, renameName, exportZip, makeCollage, addToCollage, collageSlots, partGeom, openRaw, useEdit, flipVersion, bringEdits, takeRawFiles, rawSet, sha1Hex, get server() { return server; } };
 init();
 })();
 </script>

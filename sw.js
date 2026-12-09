@@ -1,8 +1,8 @@
 // Lets the web copy of Grid Planner open without internet once it has been opened online.
 // It always asks the network first, so a new version is picked up as soon as there is a connection;
 // only when that fails (or takes more than 4 seconds) does it fall back to the copy kept here.
-// publish.py puts a fingerprint of the published files in place of b48303444205.
-const CACHE = 'grid-planner-b48303444205';
+// publish.py puts a fingerprint of the published files in place of c2cdf2eac21e.
+const CACHE = 'grid-planner-c2cdf2eac21e';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'favicon.ico', 'icon-192.png', 'icon-512.png', 'icon-maskable-512.png', 'apple-touch-icon.png'];
 
 self.addEventListener('install', e => {
